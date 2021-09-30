@@ -1,0 +1,486 @@
+#!/usr/bin/env bash
+# Bash required for: arrays, associative arrays, extended globs, case conversion
+#
+# Resolve the SPF policies (RFC 7208) of mail domains and print the IPv4 and
+# IPv6 networks they authorize as a deduplicated and sorted list for firewall
+# aliases and mail software allowlists.
+
+# The version check comes first and uses syntax that other shells can parse.
+if [ -z "${BASH_VERSION:-}" ]; then
+  printf '%s\n' 'spf-grabber: error: Bash 4.4 or newer is required' >&2
+  exit 1
+fi
+if [ "${BASH_VERSINFO[0]}" -lt 4 ] \
+  || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -lt 4 ]; }; then
+  printf 'spf-grabber: error: Bash 4.4 or newer is required, not %s\n' "${BASH_VERSION}" >&2
+  exit 1
+fi
+
+export PATH="${PATH:-/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin}"
+# The C locale gives case conversion, patterns and sort plain byte semantics,
+# which is what host names and addresses need.
+export LC_ALL='C'
+set -u
+set +o pipefail
+shopt -s extglob
+
+readonly VERSION='1.0.0'
+readonly PROG='spf-grabber'
+readonly MAX_DEPTH=20
+
+# Options
+opt_quiet=0 opt_verbose=0
+
+# Run state
+domains=() domain_args=() result=()
+declare -A domain_seen=() all_nets=()
+
+# State of the domain given by the user that is being evaluated
+u_domain=''
+declare -A u_nets=() u_stack=() u_done=()
+
+# Results of helper functions
+ret='' dns_rr=()
+t_kind='' t_pass=1 t_name='' t_addr='' t_len4='' t_len6=''
+
+###
+# Print an error, a warning (unless --quiet) or an info line (with --verbose).
+# fail returns 1 after the error; die takes an exit status first and exits.
+# Arguments:
+#   $@ - Message.
+# Outputs:
+#   Writes the message to STDERR.
+err() { printf '%s: error: %s\n' "${PROG}" "$*" >&2; }
+fail() { err "$@" && return 1; }
+die() {
+  err "${@:2}"
+  exit "${1}"
+}
+warn() { if [ "${opt_quiet}" -eq 0 ]; then printf '%s: warning: %s\n' "${PROG}" "$*" >&2; fi; }
+info() { if [ "${opt_verbose}" -eq 1 ]; then printf '%s: info: %s\n' "${PROG}" "$*" >&2; fi; }
+
+###
+# Report a usage error and exit with status 2.
+# Arguments:
+#   $@ - Message.
+usage_error() {
+  err "$*; try '${PROG} --help' for more information"
+  exit 2
+}
+
+###
+# Print the help text to STDOUT.
+print_help() {
+  cat <<'EOF'
+Usage: spf-grabber [OPTION]... DOMAIN...
+Print the IPv4 and IPv6 networks that the SPF policies (RFC 7208) of the given
+mail domains authorize: one network per line, deduplicated and sorted.
+
+  -q, --quiet               Suppress warnings.
+  -v, --verbose             Trace lookups and the origin of every network on
+                            standard error.
+  -h, --help                Show help and exit.
+  -V, --version             Show the version and exit.
+
+Exit status:
+  0  Success.
+  1  A domain's policy failed permanently; nothing was printed.
+  2  Usage error.
+EOF
+}
+
+###
+# Check a decimal number without leading zeros against a range.
+# Arguments:
+#   $1 - Value.
+#   $2 - Minimum.
+#   $3 - Maximum.
+is_decimal() {
+  case "${1}" in [0-9] | [1-9]+([0-9])) ;; *) return 1 ;; esac
+  [ "${#1}" -le 9 ] && [ "${1}" -ge "${2}" ] && [ "${1}" -le "${3}" ]
+}
+
+###
+# Check an ASCII host name without trailing dot: labels of letters, digits,
+# hyphen and underscore, 1 to 63 characters each, 253 in total.
+# Arguments:
+#   $1 - Name.
+is_hostname() {
+  local label
+  local -a labels
+  case "${1}" in '' | *[!A-Za-z0-9_.-]* | .* | *. | *..*) return 1 ;; *) ;; esac
+  [ "${#1}" -le 253 ] || return 1
+  IFS='.' read -r -a labels <<<"${1}"
+  for label in "${labels[@]}"; do [ "${#label}" -le 63 ] || return 1; done
+}
+
+###
+# Query DNS.
+# Globals:
+#   dns_rr - Set to the data of the answer records of the queried type.
+# Arguments:
+#   $1 - Context for messages.
+#   $2 - Name without trailing dot.
+#   $3 - Record type.
+dns_query() {
+  local out line rtype rdata
+  dns_rr=()
+  out="$(dig -r +noall +comments +answer +time=5 +tries=3 -t "${3}" -q "${2}." 2>/dev/null)"
+  # The answer section can also hold records of other types such as CNAME.
+  while IFS= read -r line; do
+    case "${line}" in
+      ';'* | '') ;;
+      *)
+        read -r _ _ _ rtype rdata <<<"${line}"
+        if [ "${rtype}" = "${3}" ]; then dns_rr+=("${rdata}"); fi
+        ;;
+    esac
+  done <<<"${out}"
+  info "${1}: ${2} ${3}: ${#dns_rr[@]} record(s)"
+}
+
+###
+# Decode TXT presentation format and join the character-strings of a record
+# without a separator (RFC 7208 section 3.3). Bytes outside printable ASCII
+# stay as \DDD text, so they cannot form a valid term.
+# Globals:
+#   ret - Set to the joined record.
+# Arguments:
+#   $1 - Record data as printed by dig.
+txt_join() {
+  local rest="${1}" chunk code quoted=0 q='"' bs=$'\\'
+  ret=''
+  while [ -n "${rest}" ]; do
+    # Inside quotes only '"' and '\' are special, outside also whitespace.
+    if [ "${quoted}" -eq 1 ]; then chunk="${rest%%["${q}${bs}"]*}"; else chunk="${rest%%["${q}${bs}"[:space:]]*}"; fi
+    ret+="${chunk}" rest="${rest:${#chunk}}"
+    case "${rest}" in
+      "${q}"*) quoted=$((1 - quoted)) rest="${rest:1}" ;;
+      "${bs}"[0-9][0-9][0-9]*)
+        code=$((10#${rest:1:3}))
+        if [ "${code}" -ge 32 ] && [ "${code}" -le 126 ]; then
+          printf -v chunk '%03o' "${code}"
+          printf -v chunk '%b' "\\0${chunk}"
+        else
+          chunk="${rest:0:4}"
+        fi
+        ret+="${chunk}" rest="${rest:4}"
+        ;;
+      "${bs}"?*) ret+="${rest:1:1}" rest="${rest:2}" ;;
+      *) rest="${rest:1}" ;;
+    esac
+  done
+}
+
+# SPF evaluation. The functions that evaluate a policy return 1 on a permanent
+# failure of the domain given by the user, after reporting it.
+
+###
+# Turn a domain-spec into a query name: remove one trailing dot, lower-case
+# and check it.
+# Globals:
+#   ret - Set to the name.
+# Arguments:
+#   $1 - Domain-spec.
+spf_target_name() {
+  ret="${1%.}"
+  ret="${ret,,}"
+  is_hostname "${ret}"
+}
+
+###
+# Parse and check one term of an SPF record.
+# Globals:
+#   t_kind - Set to all, include, a, mx, ptr, ip4, ip6, exists, redirect or
+#            modifier (exp and unknown modifiers, which are ignored).
+#   t_pass - Set to 1 for the qualifier '+' or none, else 0.
+#   t_name, t_addr - Set to the domain-spec and the address.
+#   t_len4, t_len6 - Set to the prefix lengths; for ip6, t_len4 holds it.
+# Arguments:
+#   $1 - Term.
+# Returns:
+#   0 if the term is valid, 1 on a syntax error.
+spf_parse_term() {
+  local body="${1}" lower rest
+  t_kind='' t_pass=1 t_name='' t_addr='' t_len4='' t_len6=''
+  case "${body}" in
+    [A-Za-z]*([A-Za-z0-9_.-])=*)
+      lower="${body%%=*}" t_kind='modifier'
+      if [ "${lower,,}" = 'redirect' ]; then t_kind='redirect' t_name="${body#*=}"; fi
+      if [ "${t_kind}" = 'redirect' ] && [ -z "${t_name}" ]; then return 1; fi
+      ;;
+    *)
+      case "${body}" in [-~?]*) t_pass=0 body="${body:1}" ;; +*) body="${body:1}" ;; *) ;; esac
+      lower="${body,,}"
+      case "${lower}" in
+        all | ptr) t_kind="${lower}" ;;
+        include:?* | exists:?* | ptr:?*) t_kind="${lower%%:*}" t_name="${body#*:}" ;;
+        ip4:* | ip6:*)
+          t_kind="${lower%%:*}" t_addr="${body#*:}"
+          case "${t_addr}" in */) return 1 ;; */*) t_len4="${t_addr##*/}" t_addr="${t_addr%/*}" ;; *) ;; esac
+          case "${t_addr}" in '' | *[!0-9A-Fa-f:.]*) return 1 ;; *) ;; esac
+          if [ -n "${t_len4}" ] && ! is_decimal "${t_len4}" 0 128; then return 1; fi
+          ;;
+        a | a[:/]* | mx | mx[:/]*)
+          t_kind="${lower%%[:/]*}"
+          rest="${body:${#t_kind}}"
+          case "${rest}" in *//+([0-9])) t_len6="${rest##*//}" rest="${rest%//*}" ;; *) ;; esac
+          case "${rest}" in */+([0-9])) t_len4="${rest##*/}" rest="${rest%/*}" ;; *) ;; esac
+          if [ -n "${t_len4}" ] && ! is_decimal "${t_len4}" 0 32; then return 1; fi
+          if [ -n "${t_len6}" ] && ! is_decimal "${t_len6}" 0 128; then return 1; fi
+          case "${rest}" in '') ;; :?*) t_name="${rest:1}" ;; *) return 1 ;; esac
+          ;;
+        *) return 1 ;;
+      esac
+      ;;
+  esac
+  # A name with a macro is not checked; such a term adds nothing later.
+  case "${t_name}" in '' | *%*) return 0 ;; *) spf_target_name "${t_name}" ;; esac
+}
+
+###
+# Add a network to the result of the domain given by the user.
+# Globals:
+#   u_nets - Extended.
+# Arguments:
+#   $1 - Context for messages.
+#   $2 - Origin for messages.
+#   $3 - Address.
+#   $4 - Prefix length, may be empty.
+spf_add() {
+  local net="${3,,}"
+  if [ -n "${4}" ]; then net+="/${4}"; fi
+  info "${1}: ${2}: ${net}"
+  u_nets["${net}"]=1
+}
+
+###
+# Evaluate an a or mx mechanism that passes, from the t_* globals.
+# Arguments:
+#   $1 - Context for messages.
+#   $2 - Current domain.
+#   $3 - Term.
+spf_mech_addr() {
+  local kind="${t_kind}" len4="${t_len4}" len6="${t_len6}" name="${2}"
+  local host rr family type len
+  local -a hosts answers
+  if [ -n "${t_name}" ]; then
+    if [ "${t_name}" != "${t_name#*%}" ]; then
+      warn "${1}: '${3}' holds a macro, which is not supported; it adds nothing"
+      return 0
+    fi
+    spf_target_name "${t_name}" || fail "${1}: '${3}' names an invalid domain" || return
+    name="${ret}"
+  fi
+  hosts=("${name}")
+  if [ "${kind}" = 'mx' ]; then
+    dns_query "${1}" "${name}" MX
+    answers=("${dns_rr[@]}") hosts=()
+    for rr in "${answers[@]}"; do
+      host="${rr#* }" host="${host%.}"
+      # An empty exchange is a null MX (RFC 7505) and yields nothing.
+      if [ -z "${host}" ]; then continue; fi
+      if is_hostname "${host}"; then hosts+=("${host,,}"); else warn "${1}: '${3}': skipped exchange '${rr}'"; fi
+    done
+  fi
+  for host in "${hosts[@]}"; do
+    for family in 4 6; do
+      type='A' len="${len4}"
+      if [ "${family}" = 6 ]; then type='AAAA' len="${len6}"; fi
+      dns_query "${1}" "${host}" "${type}"
+      answers=("${dns_rr[@]}")
+      for rr in "${answers[@]}"; do
+        spf_add "${1}" "${3} (${host} ${type})" "${rr}" "${len}" || return 1
+      done
+    done
+  done
+}
+
+###
+# Evaluate the policy of an include or redirect target.
+# Globals:
+#   u_stack, u_done - Read and modified.
+# Arguments:
+#   $1 - Context for messages.
+#   $2 - Current domain.
+#   $3 - Recursion depth of the current domain.
+#   $4 - Chain that led to the current domain.
+#   $5 - 'include' or 'redirect'.
+#   $6 - Target domain-spec.
+spf_descend() {
+  local sep=':' target chain
+  if [ "${5}" = 'redirect' ]; then sep='='; fi
+  if [ "${6}" != "${6#*%}" ]; then
+    warn "${1}: '${5}${sep}${6}' holds a macro, which is not supported; it adds nothing"
+    return 0
+  fi
+  spf_target_name "${6}" || fail "${1}: '${5}${sep}${6}' names an invalid domain" || return
+  target="${ret}" chain="${4} > ${5}${sep}${ret}"
+  [ -z "${u_stack[${target}]+set}" ] || fail "${u_domain}${chain}: loop, ${target} is already being evaluated" || return
+  [ "${3}" -lt "${MAX_DEPTH}" ] || fail "${u_domain}${chain}: recursion deeper than ${MAX_DEPTH} levels" || return
+  if [ -n "${u_done[${target}]+set}" ]; then
+    info "${u_domain}${chain}: evaluated before"
+    return 0
+  fi
+  u_stack["${target}"]=1
+  spf_eval "${target}" "$((${3} + 1))" "${chain}" || return 1
+  unset "u_stack[${target}]"
+  u_done["${target}"]=1
+}
+
+###
+# Evaluate the SPF policy of a domain: select its SPF record, check the syntax
+# of every term, then evaluate the mechanisms in order and the redirect.
+# Globals:
+#   u_domain - Read.
+# Arguments:
+#   $1 - Domain whose record is evaluated (the current domain).
+#   $2 - Recursion depth.
+#   $3 - Chain of include and redirect steps that led here.
+spf_eval() {
+  local ctx="${u_domain}${3}" record='' count=0 rr term redirect=''
+  local -a terms
+  dns_query "${ctx}" "${1}" TXT
+  for rr in "${dns_rr[@]}"; do
+    txt_join "${rr}"
+    case "${ret,,}" in 'v=spf1' | 'v=spf1 '*) record="${ret}" count=$((count + 1)) ;; *) ;; esac
+  done
+  [ "${count}" -gt 0 ] || fail "${ctx}: no SPF record found" || return
+  [ "${count}" -eq 1 ] || fail "${ctx}: ${count} SPF records found, only one is allowed" || return
+  info "${ctx}: SPF record: ${record}"
+  IFS=' ' read -r -a terms <<<"${record}"
+  for term in "${terms[@]:1}"; do
+    spf_parse_term "${term}" || fail "${ctx}: syntax error in term '${term}'" || return
+    if [ "${t_kind}" = 'redirect' ]; then
+      [ -z "${redirect}" ] || fail "${ctx}: more than one redirect modifier" || return
+      redirect="${t_name}"
+    fi
+  done
+  for term in "${terms[@]:1}"; do
+    spf_parse_term "${term}"
+    case "${t_kind}" in
+      redirect | modifier) continue ;;
+      all)
+        # Ends the evaluation of this record; a redirect is ignored.
+        return 0
+        ;;
+      *) ;;
+    esac
+    # A mechanism that does not pass is skipped without a DNS query.
+    if [ "${t_pass}" -eq 0 ]; then continue; fi
+    case "${t_kind}" in
+      ip4 | ip6) spf_add "${ctx}" "${term}" "${t_addr}" "${t_len4}" || return 1 ;;
+      a | mx) spf_mech_addr "${ctx}" "${1}" "${term}" || return 1 ;;
+      include) spf_descend "${ctx}" "${1}" "${2}" "${3}" include "${t_name}" || return 1 ;;
+      *) warn "${ctx}: '${term}' cannot be enumerated, it adds nothing to the list" ;;
+    esac
+  done
+  [ -n "${redirect}" ] || return 0
+  spf_descend "${ctx}" "${1}" "${2}" "${3}" redirect "${redirect}"
+}
+
+###
+# Evaluate one domain given by the user and merge its networks into the list.
+# Globals:
+#   u_* - Reset and used.
+#   all_nets - Extended.
+# Arguments:
+#   $1 - Domain.
+eval_user_domain() {
+  local key
+  u_domain="${1}"
+  u_nets=() u_stack=() u_done=()
+  u_stack["${1}"]=1
+  spf_eval "${1}" 0 '' || return 1
+  for key in "${!u_nets[@]}"; do all_nets["${key}"]="${u_nets[${key}]}"; done
+  info "${1}: ${#u_nets[@]} network(s)"
+}
+
+###
+# Sort the collected networks.
+# Globals:
+#   all_nets - Read.
+#   result - Set to the output lines.
+build_list() {
+  local sorted
+  result=()
+  [ "${#all_nets[@]}" -gt 0 ] || return 0
+  sorted="$(printf '%s\n' "${!all_nets[@]}" | sort)" || fail 'sort failed' || return
+  mapfile -t result <<<"${sorted}"
+}
+
+###
+# Print the list.
+# Globals:
+#   result - Read.
+write_list() {
+  local content=''
+  if [ "${#result[@]}" -gt 0 ]; then printf -v content '%s\n' "${result[@]}"; fi
+  printf '%s' "${content}" || fail 'cannot write to standard output' || return
+}
+
+###
+# Normalize a domain given by the user and add it once.
+# Globals:
+#   domains, domain_seen - Extended.
+# Arguments:
+#   $1 - Domain.
+add_domain() {
+  local domain="${1,,}"
+  domain="${domain%.}"
+  if ! is_hostname "${domain}"; then
+    usage_error "invalid domain '${1}': expected an ASCII host name;" \
+      'pass internationalized names in A-label (xn--) form'
+  fi
+  if [ -z "${domain_seen[${domain}]+set}" ]; then domains+=("${domain}"); fi
+  domain_seen["${domain}"]=1
+}
+
+###
+# Parse the command line.
+# Globals:
+#   opt_*, domain_args - Set.
+# Arguments:
+#   $@ - Command-line arguments.
+parse_args() {
+  local arg
+  while [ "$#" -gt 0 ]; do
+    arg="${1}"
+    shift
+    case "${arg}" in
+      --) domain_args+=("$@") && break ;;
+      -q | --quiet) opt_quiet=1 ;;
+      -v | --verbose) opt_verbose=1 ;;
+      -h | --help)
+        print_help
+        exit
+        ;;
+      -V | --version)
+        printf '%s %s\n' "${PROG}" "${VERSION}"
+        exit
+        ;;
+      -?*) usage_error "unknown option '${arg}'" ;;
+      *) domain_args+=("${arg}") ;;
+    esac
+  done
+}
+
+###
+# Main entry point.
+# Arguments:
+#   $@ - Command-line arguments.
+main() {
+  local domain
+  parse_args "$@"
+  for domain in "${domain_args[@]}"; do add_domain "${domain}"; done
+  [ "${#domains[@]}" -gt 0 ] || usage_error 'no domain given'
+  if ! command -v dig >/dev/null 2>&1; then
+    die 1 'cannot run dig: install it with the package bind9-dnsutils or bind-utils'
+  fi
+  for domain in "${domains[@]}"; do eval_user_domain "${domain}" || exit 1; done
+  build_list || exit 1
+  write_list || exit 1
+  exit 0
+}
+
+main "$@"

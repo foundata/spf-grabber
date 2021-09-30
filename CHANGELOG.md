@@ -7,4 +7,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-- Nothing worth mentioning right now. Initial development towards 1.0.0.
+- Nothing worth mentioning right now.
+
+
+## [1.0.0] - 2021-09-30
+
+### Added
+
+- All functionality and files.
+
+
+[unreleased]: https://github.com/foundata/spf-grabber/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/foundata/spf-grabber/releases/tag/v1.0.0
