@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - `--domains-file` reads domains from a file or standard input.
+- `--output` writes the list to a file atomically; `--mode` sets the mode of a new file.
 
 
 ## [1.0.0] - 2021-09-30

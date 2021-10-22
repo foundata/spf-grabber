@@ -29,9 +29,11 @@ readonly PROG='spf-grabber'
 readonly MAX_DEPTH=20
 
 # Options
+opt_output='' opt_mode=''
 opt_quiet=0 opt_verbose=0
 
 # Run state
+tmp_file='' out_dir='' out_base=''
 domains=() domain_args=() domain_files=() result=()
 declare -A domain_seen=() all_nets=()
 
@@ -79,6 +81,11 @@ mail domains authorize: one network per line, deduplicated and sorted.
   -f, --domains-file FILE   Read more domains from FILE, one per line; blank
                             lines and text after '#' are ignored; '-' reads
                             standard input. May be given more than once.
+  -o, --output FILE         Write the list to FILE instead of standard output,
+                            atomically; an unchanged list leaves FILE as it is.
+      --mode MODE           Octal permission bits for a newly created output
+                            file (default 0644). An existing file keeps its
+                            mode unless --mode is given.
   -q, --quiet               Suppress warnings.
   -v, --verbose             Trace lookups and the origin of every network on
                             standard error.
@@ -87,7 +94,7 @@ mail domains authorize: one network per line, deduplicated and sorted.
 
 Exit status:
   0  Success.
-  1  A domain's policy failed permanently; nothing was printed.
+  1  A domain's policy failed permanently; nothing was written.
   2  Usage error.
 EOF
 }
@@ -413,13 +420,57 @@ build_list() {
 }
 
 ###
-# Print the list.
+# Print the list, or write it to the output file atomically: a temporary file
+# in the same directory gets the content and the mode and is renamed over the
+# file. An unchanged list leaves the file untouched.
 # Globals:
-#   result - Read.
+#   result, opt_output, opt_mode, out_dir, out_base - Read.
+#   tmp_file - Set while the temporary file exists.
 write_list() {
-  local content=''
+  local content='' existing=''
   if [ "${#result[@]}" -gt 0 ]; then printf -v content '%s\n' "${result[@]}"; fi
-  printf '%s' "${content}" || fail 'cannot write to standard output' || return
+  if [ -z "${opt_output}" ]; then
+    printf '%s' "${content}" || fail 'cannot write to standard output' || return
+    return 0
+  fi
+  # read returns 1 at the end of the file and 0 at a NUL byte.
+  if [ -f "${opt_output}" ] && [ -r "${opt_output}" ] \
+    && ! IFS= read -r -d '' existing <"${opt_output}" && [ "${existing}" = "${content}" ]; then
+    [ -z "${opt_mode}" ] || chmod -- "${opt_mode}" "${opt_output}" \
+      || fail "cannot set the mode of '${opt_output}'" || return
+    info "${opt_output}: unchanged, ${#result[@]} entries"
+    return 0
+  fi
+  tmp_file="$(mktemp -- "${out_dir}/.${out_base}.XXXXXXXXXX")" || tmp_file=''
+  [ -n "${tmp_file}" ] || fail "cannot create a temporary file in '${out_dir}'" || return
+  printf '%s' "${content}" >"${tmp_file}" || fail "cannot write '${tmp_file}'" || return
+  if [ -n "${opt_mode}" ]; then
+    chmod -- "${opt_mode}" "${tmp_file}"
+  elif [ -e "${opt_output}" ]; then
+    chmod --reference="${opt_output}" -- "${tmp_file}"
+  else
+    chmod -- 0644 "${tmp_file}"
+  fi || fail "cannot set the mode of '${tmp_file}'" || return
+  mv -f -T -- "${tmp_file}" "${opt_output}" || fail "cannot rename '${tmp_file}' to '${opt_output}'" || return
+  tmp_file=''
+  info "${opt_output}: written, ${#result[@]} entries"
+}
+
+###
+# Check the output file and its directory, before any DNS query.
+# Globals:
+#   opt_output - Read.
+#   out_dir, out_base - Set.
+# Outputs:
+#   Exits with status 1 on a problem.
+check_output() {
+  out_dir="${opt_output%/*}" out_base="${opt_output##*/}"
+  case "${opt_output}" in */*) : "${out_dir:=/}" ;; *) out_dir='.' ;; esac
+  [ -d "${out_dir}" ] || die 1 "the output directory '${out_dir}' does not exist"
+  if [ ! -w "${out_dir}" ] || [ ! -x "${out_dir}" ]; then die 1 "the output directory '${out_dir}' is not writable"; fi
+  if [ -z "${out_base}" ] || [ -L "${opt_output}" ] || { [ -e "${opt_output}" ] && [ ! -f "${opt_output}" ]; }; then
+    die 1 "the output '${opt_output}' is not a regular file"
+  fi
 }
 
 ###
@@ -468,13 +519,13 @@ parse_args() {
       --) domain_args+=("$@") && break ;;
       --*=*) name="${arg%%=*}" value="${arg#*=}" has_value=1 ;;
       --*) name="${arg}" ;;
-      -f?*) name="${arg:0:2}" value="${arg:2}" has_value=1 ;;
+      -[fo]?*) name="${arg:0:2}" value="${arg:2}" has_value=1 ;;
       -[!-]?*) name="${arg:0:2}" && set -- "-${arg:2}" "$@" ;;
       -?) name="${arg}" ;;
       *) domain_args+=("${arg}") && continue ;;
     esac
     case "${name}" in
-      -f | --domains-file)
+      -[fo] | --domains-file | --output | --mode)
         if [ "${has_value}" -eq 0 ]; then
           [ "$#" -gt 0 ] || usage_error "option '${name}' requires a value"
           value="${1}"
@@ -485,6 +536,14 @@ parse_args() {
     esac
     case "${name}" in
       -f | --domains-file) domain_files+=("${value}") ;;
+      -o | --output)
+        [ -n "${value}" ] || usage_error 'the output file name is empty'
+        opt_output="${value}"
+        ;;
+      --mode)
+        case "${value}" in [0-7][0-7][0-7] | [0-7][0-7][0-7][0-7]) ;; *) usage_error "invalid mode '${value}'" ;; esac
+        opt_mode="${value}"
+        ;;
       -q | --quiet) opt_quiet=1 ;;
       -v | --verbose) opt_verbose=1 ;;
       -h | --help)
@@ -506,6 +565,7 @@ parse_args() {
 #   $@ - Command-line arguments.
 main() {
   local domain file
+  trap 'if [ -n "${tmp_file}" ]; then rm -f -- "${tmp_file}"; fi' EXIT
   parse_args "$@"
   for domain in "${domain_args[@]}"; do add_domain "${domain}"; done
   for file in "${domain_files[@]}"; do
@@ -517,6 +577,7 @@ main() {
   if ! command -v dig >/dev/null 2>&1; then
     die 1 'cannot run dig: install it with the package bind9-dnsutils or bind-utils'
   fi
+  if [ -n "${opt_output}" ]; then check_output; fi
   for domain in "${domains[@]}"; do eval_user_domain "${domain}" || exit 1; done
   build_list || exit 1
   write_list || exit 1

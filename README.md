@@ -19,12 +19,14 @@ Collect the IPv4 and IPv6 networks that the SPF records of mail domains authoriz
 
 The tool is a single Bash script. It follows `include` and `redirect`, resolves `a` and `mx` to addresses and joins TXT records that DNS splits into several strings. Mechanisms with the qualifier `-`, `~` or `?` are skipped, and `exists` and `ptr` add nothing, because their result depends on the sender of a particular connection. A name that holds a macro adds nothing either.
 
+A domain whose policy fails ends the run before anything is written.
+
 
 ## Requirements<a id="requirements"></a>
 
 - Bash 4.4 or newer. The script checks the version when it starts.
 - `dig` from BIND 9.
-- `sort` and `cat`.
+- GNU coreutils: `sort`, `mktemp`, `mv`, `chmod`, `rm` and `cat`. `--output` uses `mv -T` and `chmod --reference`, which are GNU options.
 - A DNS resolver.
 
 
@@ -48,6 +50,12 @@ spf-grabber [OPTION]... [DOMAIN]...
 Give the domains as arguments, in files, or both. At least one domain is required. Domains are lower-cased, one trailing dot is removed and duplicates are evaluated once. A domain must be an ASCII host name; pass internationalized names in A-label form (`xn--`). `spf-grabber --help` lists all options.
 
 `--domains-file FILE` reads more domains from a file, one per line. Blank lines and text after `#` are ignored, and `-` reads standard input.
+
+`--output FILE` writes the list to a file instead of standard output. The list goes to a temporary file in the directory of FILE, which is then renamed over FILE, so a reader sees the old or the new list, never a partial one. An unchanged list leaves the file untouched. `--mode` sets the permission bits of a new file. A firewall such as pfSense or OPNsense can load such a file from a web server into a URL table alias:
+
+```sh
+spf-grabber --output /var/www/spf/allowlist.txt example.com example.net
+```
 
 The exit status is 0 on success, 1 when a domain's policy failed permanently and 2 for a usage error.
 
