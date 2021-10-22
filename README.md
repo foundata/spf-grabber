@@ -1,6 +1,6 @@
 # spf-grabber
 
-Collect the IPv4 and IPv6 networks that the SPF records of mail domains authorize, as a list for firewall aliases and allowlists.
+Collect the IPv4 and IPv6 networks that the SPF records of mail domains authorize, as a validated list for firewall aliases and allowlists.
 
 
 ## Table of contents<a id="table-of-contents"></a>
@@ -15,9 +15,9 @@ Collect the IPv4 and IPv6 networks that the SPF records of mail domains authoriz
 
 ## Overview<a id="overview"></a>
 
-`spf-grabber` resolves the SPF policies (RFC 7208) of one or more mail domains and prints the IPv4 and IPv6 networks that those policies authorize to send mail. The list is deduplicated and sorted, one network per line, so that other software can load it without parsing SPF itself. Typical consumers are a firewall alias that limits who may connect to port 25, for example a URL table alias in pfSense or OPNsense, and the allowlists of mail software.
+`spf-grabber` resolves the SPF policies (RFC 7208) of one or more mail domains and prints the IPv4 and IPv6 networks that those policies authorize to send mail. The list is validated, normalized, deduplicated and sorted, one network per line, so that other software can load it without parsing SPF itself. Typical consumers are a firewall alias that limits who may connect to port 25, for example a URL table alias in pfSense or OPNsense, and the allowlists of mail software.
 
-The tool is a single Bash script. It follows `include` and `redirect`, resolves `a` and `mx` to addresses and joins TXT records that DNS splits into several strings. Mechanisms with the qualifier `-`, `~` or `?` are skipped, and `exists` and `ptr` add nothing, because their result depends on the sender of a particular connection. A name that holds a macro adds nothing either.
+The tool is a single Bash script. It follows `include` and `redirect`, resolves `a` and `mx` to addresses and joins TXT records that DNS splits into several strings. It checks every address and prefix length and clears host bits. Mechanisms with the qualifier `-`, `~` or `?` are skipped, and `exists` and `ptr` add nothing, because their result depends on the sender of a particular connection. A name that holds a macro adds nothing either.
 
 A domain whose policy fails ends the run before anything is written.
 
@@ -56,6 +56,8 @@ Give the domains as arguments, in files, or both. At least one domain is require
 ```sh
 spf-grabber --output /var/www/spf/allowlist.txt example.com example.net
 ```
+
+The list holds IPv4 before IPv6 networks, each family sorted numerically, with IPv6 networks printed per RFC 5952. Single addresses are printed without a prefix length unless `--cidr` is given.
 
 The exit status is 0 on success, 1 when a domain's policy failed permanently and 2 for a usage error.
 

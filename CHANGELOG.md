@@ -11,6 +11,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `--domains-file` reads domains from a file or standard input.
 - `--output` writes the list to a file atomically; `--mode` sets the mode of a new file.
+- `--cidr` prints a prefix length for single addresses too.
+
+### Changed
+
+- Networks are validated and normalized, single addresses are printed without a prefix length, and IPv4 networks come before IPv6 networks.
 
 
 ## [1.0.0] - 2021-09-30
