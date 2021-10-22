@@ -7,7 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-- Nothing worth mentioning right now.
+### Added
+
+- `--domains-file` reads domains from a file or standard input.
 
 
 ## [1.0.0] - 2021-09-30

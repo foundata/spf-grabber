@@ -42,10 +42,12 @@ sudo install -m 0755 spf-grabber /usr/local/bin/spf-grabber
 ## Usage<a id="usage"></a>
 
 ```text
-spf-grabber [OPTION]... DOMAIN...
+spf-grabber [OPTION]... [DOMAIN]...
 ```
 
-Give the domains as arguments. Domains are lower-cased, one trailing dot is removed and duplicates are evaluated once. A domain must be an ASCII host name; pass internationalized names in A-label form (`xn--`). `spf-grabber --help` lists all options.
+Give the domains as arguments, in files, or both. At least one domain is required. Domains are lower-cased, one trailing dot is removed and duplicates are evaluated once. A domain must be an ASCII host name; pass internationalized names in A-label form (`xn--`). `spf-grabber --help` lists all options.
+
+`--domains-file FILE` reads more domains from a file, one per line. Blank lines and text after `#` are ignored, and `-` reads standard input.
 
 The exit status is 0 on success, 1 when a domain's policy failed permanently and 2 for a usage error.
 

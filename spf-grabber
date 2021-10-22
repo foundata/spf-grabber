@@ -32,7 +32,7 @@ readonly MAX_DEPTH=20
 opt_quiet=0 opt_verbose=0
 
 # Run state
-domains=() domain_args=() result=()
+domains=() domain_args=() domain_files=() result=()
 declare -A domain_seen=() all_nets=()
 
 # State of the domain given by the user that is being evaluated
@@ -72,10 +72,13 @@ usage_error() {
 # Print the help text to STDOUT.
 print_help() {
   cat <<'EOF'
-Usage: spf-grabber [OPTION]... DOMAIN...
+Usage: spf-grabber [OPTION]... [DOMAIN]...
 Print the IPv4 and IPv6 networks that the SPF policies (RFC 7208) of the given
 mail domains authorize: one network per line, deduplicated and sorted.
 
+  -f, --domains-file FILE   Read more domains from FILE, one per line; blank
+                            lines and text after '#' are ignored; '-' reads
+                            standard input. May be given more than once.
   -q, --quiet               Suppress warnings.
   -v, --verbose             Trace lookups and the origin of every network on
                             standard error.
@@ -437,18 +440,51 @@ add_domain() {
 }
 
 ###
+# Read domains, one per line, ignoring blank lines and text after '#'.
+# Inputs:
+#   Reads lines from STDIN.
+read_domain_lines() {
+  local line
+  while IFS= read -r line || [ -n "${line}" ]; do
+    line="${line%%#*}"
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    if [ -n "${line}" ]; then add_domain "${line}"; fi
+  done
+}
+
+###
 # Parse the command line.
 # Globals:
-#   opt_*, domain_args - Set.
+#   opt_*, domain_args, domain_files - Set.
 # Arguments:
 #   $@ - Command-line arguments.
 parse_args() {
-  local arg
+  local arg name value has_value
   while [ "$#" -gt 0 ]; do
-    arg="${1}"
+    arg="${1}" has_value=0
     shift
     case "${arg}" in
       --) domain_args+=("$@") && break ;;
+      --*=*) name="${arg%%=*}" value="${arg#*=}" has_value=1 ;;
+      --*) name="${arg}" ;;
+      -f?*) name="${arg:0:2}" value="${arg:2}" has_value=1 ;;
+      -[!-]?*) name="${arg:0:2}" && set -- "-${arg:2}" "$@" ;;
+      -?) name="${arg}" ;;
+      *) domain_args+=("${arg}") && continue ;;
+    esac
+    case "${name}" in
+      -f | --domains-file)
+        if [ "${has_value}" -eq 0 ]; then
+          [ "$#" -gt 0 ] || usage_error "option '${name}' requires a value"
+          value="${1}"
+          shift
+        fi
+        ;;
+      *) [ "${has_value}" -eq 0 ] || usage_error "option '${name}' takes no value" ;;
+    esac
+    case "${name}" in
+      -f | --domains-file) domain_files+=("${value}") ;;
       -q | --quiet) opt_quiet=1 ;;
       -v | --verbose) opt_verbose=1 ;;
       -h | --help)
@@ -459,8 +495,7 @@ parse_args() {
         printf '%s %s\n' "${PROG}" "${VERSION}"
         exit
         ;;
-      -?*) usage_error "unknown option '${arg}'" ;;
-      *) domain_args+=("${arg}") ;;
+      *) usage_error "unknown option '${name}'" ;;
     esac
   done
 }
@@ -470,9 +505,14 @@ parse_args() {
 # Arguments:
 #   $@ - Command-line arguments.
 main() {
-  local domain
+  local domain file
   parse_args "$@"
   for domain in "${domain_args[@]}"; do add_domain "${domain}"; done
+  for file in "${domain_files[@]}"; do
+    if [ "${file}" = '-' ]; then file='/dev/stdin'; fi
+    if [ -d "${file}" ] || [ ! -r "${file}" ]; then usage_error "cannot read the domains file '${file}'"; fi
+    read_domain_lines <"${file}"
+  done
   [ "${#domains[@]}" -gt 0 ] || usage_error 'no domain given'
   if ! command -v dig >/dev/null 2>&1; then
     die 1 'cannot run dig: install it with the package bind9-dnsutils or bind-utils'
