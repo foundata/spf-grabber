@@ -19,7 +19,7 @@ Collect the IPv4 and IPv6 networks that the SPF records of mail domains authoriz
 
 The tool is a single Bash script. It follows `include` and `redirect`, resolves `a` and `mx` to addresses and joins TXT records that DNS splits into several strings. It checks every address and prefix length and clears host bits. Mechanisms with the qualifier `-`, `~` or `?` are skipped, and `exists` and `ptr` add nothing, because their result depends on the sender of a particular connection. A name that holds a macro adds nothing either.
 
-Only a complete list is written: a permanent failure of a policy or a temporary DNS failure leaves the existing output file as it is and ends with a non-zero exit status.
+Only a complete list is written: a permanent failure of a policy, a guard violation or a temporary DNS failure leaves the existing output file as it is and ends with a non-zero exit status.
 
 
 ## Requirements<a id="requirements"></a>
@@ -59,7 +59,9 @@ spf-grabber --output /var/www/spf/allowlist.txt example.com example.net
 
 The list holds IPv4 before IPv6 networks, each family sorted numerically, with IPv6 networks printed per RFC 5952. Single addresses are printed without a prefix length unless `--cidr` is given.
 
-The exit status is 0 on success, 1 when a domain's policy failed permanently, 2 for a usage error and 4 when a DNS query failed temporarily.
+`all` and `+all` fail the domain, because such a policy authorizes every address. A network shorter than `--min-prefix4` (default 8) or `--min-prefix6` (default 16) fails it as well, and a list with fewer than `--min-entries` entries (default 1) is not written.
+
+The exit status is 0 on success, 1 when a domain's policy failed permanently or the result violates a guard, 2 for a usage error and 4 when a DNS query failed temporarily.
 
 
 ## Licensing, copyright<a id="licensing-copyright"></a>

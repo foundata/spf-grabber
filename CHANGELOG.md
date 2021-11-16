@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - Networks are validated and normalized, single addresses are printed without a prefix length, and IPv4 networks come before IPv6 networks.
+- `+all`, networks shorter than `--min-prefix4` or `--min-prefix6` and lists with fewer than `--min-entries` entries fail the run.
 
 ### Fixed
 

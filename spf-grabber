@@ -30,6 +30,7 @@ readonly MAX_DEPTH=20
 
 # Options
 opt_output='' opt_mode='' opt_cidr=0
+opt_min4=8 opt_min6=16 opt_min_entries=1
 opt_quiet=0 opt_verbose=0
 
 # Run state
@@ -43,7 +44,7 @@ declare -A u_nets=() u_stack=() u_done=()
 
 # Results of helper functions
 ret='' ip6=() dns_rr=() dns_isvoid=0
-net_key='' net_text='' net_cleared=0
+net_key='' net_text='' net_len=0 net_cleared=0
 t_kind='' t_pass=1 t_name='' t_addr='' t_len4='' t_len6=''
 
 ###
@@ -91,6 +92,10 @@ deduplicated and sorted, IPv4 before IPv6.
       --cidr                Always print a prefix length, also for single
                             addresses (/32, /128). Default: single addresses
                             are printed bare.
+      --min-prefix4 BITS    Refuse IPv4 networks shorter than /BITS (default 8).
+      --min-prefix6 BITS    Refuse IPv6 networks shorter than /BITS (default 16).
+      --min-entries N       Fail when the final list has fewer than N entries
+                            (default 1; 0 allows an empty list).
   -q, --quiet               Suppress warnings.
   -v, --verbose             Trace lookups and the origin of every network on
                             standard error.
@@ -99,7 +104,8 @@ deduplicated and sorted, IPv4 before IPv6.
 
 Exit status:
   0  Success.
-  1  A domain's policy failed permanently; nothing was written.
+  1  A domain's policy failed permanently, or the result violates a guard;
+     nothing was written.
   2  Usage error.
   4  A DNS query failed temporarily; nothing was written.
 EOF
@@ -226,7 +232,7 @@ ipv6_format() {
 # Validate a network and clear its host bits.
 # Globals:
 #   net_key - Set to the sort key: family, address in hex, '/', length.
-#   net_text - Set to the normalized network.
+#   net_text, net_len - Set to the normalized network and its length.
 #   net_cleared - Set to 1 if host bits were cleared.
 # Arguments:
 #   $1 - Family, 4 or 6.
@@ -253,6 +259,7 @@ net_parse() {
     ipv6_format
     net_text="${ret}/${len}"
   fi
+  net_len="${len}"
 }
 
 ###
@@ -404,7 +411,8 @@ spf_parse_term() {
 }
 
 ###
-# Add a network to the result of the domain given by the user.
+# Add a network to the result of the domain given by the user, after the
+# prefix length guard.
 # Globals:
 #   u_nets - Extended.
 # Arguments:
@@ -414,7 +422,10 @@ spf_parse_term() {
 #   $4 - Address.
 #   $5 - Prefix length, may be empty.
 spf_add() {
+  local min="${opt_min4}"
   net_parse "${3}" "${4}" "${5}" || fail "${1}: ${2}: invalid address '${4}' in the DNS answer" || return
+  if [ "${3}" = 6 ]; then min="${opt_min6}"; fi
+  [ "${net_len}" -ge "${min}" ] || fail "${1}: ${2}: ${net_text} is shorter than the minimum /${min}" || return
   if [ "${net_cleared}" -eq 1 ]; then info "${1}: ${2}: host bits cleared, ${4}/${5} is ${net_text}"; fi
   info "${1}: ${2}: ${net_text}"
   u_nets["${net_key}"]="${net_text}"
@@ -528,7 +539,8 @@ spf_eval() {
       redirect | modifier) continue ;;
       all)
         # Ends the evaluation of this record; a redirect is ignored.
-        return 0
+        [ "${t_pass}" -eq 0 ] || fail "${ctx}: '${term}' authorizes every address, which cannot be a list"
+        return
         ;;
       *) ;;
     esac
@@ -667,6 +679,17 @@ read_domain_lines() {
 }
 
 ###
+# Check the value of a numeric option or report a usage error.
+# Arguments:
+#   $1 - Option.
+#   $2 - Value.
+#   $3 - Minimum.
+#   $4 - Maximum.
+opt_number() {
+  is_decimal "${2}" "${3}" "${4}" || usage_error "invalid value '${2}' for ${1}: expected a number from ${3} to ${4}"
+}
+
+###
 # Parse the command line.
 # Globals:
 #   opt_*, domain_args, domain_files - Set.
@@ -687,7 +710,7 @@ parse_args() {
       *) domain_args+=("${arg}") && continue ;;
     esac
     case "${name}" in
-      -[fo] | --domains-file | --output | --mode)
+      -[fo] | --domains-file | --output | --mode | --min-prefix[46] | --min-entries)
         if [ "${has_value}" -eq 0 ]; then
           [ "$#" -gt 0 ] || usage_error "option '${name}' requires a value"
           value="${1}"
@@ -707,6 +730,9 @@ parse_args() {
         opt_mode="${value}"
         ;;
       --cidr) opt_cidr=1 ;;
+      --min-prefix4) opt_number "${name}" "${value}" 0 32 && opt_min4="${value}" ;;
+      --min-prefix6) opt_number "${name}" "${value}" 0 128 && opt_min6="${value}" ;;
+      --min-entries) opt_number "${name}" "${value}" 0 999999999 && opt_min_entries="${value}" ;;
       -q | --quiet) opt_quiet=1 ;;
       -v | --verbose) opt_verbose=1 ;;
       -h | --help)
@@ -743,6 +769,9 @@ main() {
   if [ -n "${opt_output}" ]; then check_output; fi
   for domain in "${domains[@]}"; do eval_user_domain "${domain}" || exit 1; done
   build_list || exit 1
+  if [ "${#result[@]}" -lt "${opt_min_entries}" ]; then
+    die 1 "the list has ${#result[@]} entries, fewer than --min-entries ${opt_min_entries}; nothing written"
+  fi
   write_list || exit 1
   exit 0
 }
