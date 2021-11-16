@@ -59,7 +59,7 @@ spf-grabber --output /var/www/spf/allowlist.txt example.com example.net
 
 The list holds IPv4 before IPv6 networks, each family sorted numerically, with IPv6 networks printed per RFC 5952. Single addresses are printed without a prefix length unless `--cidr` is given.
 
-`all` and `+all` fail the domain, because such a policy authorizes every address. A network shorter than `--min-prefix4` (default 8) or `--min-prefix6` (default 16) fails it as well, and a list with fewer than `--min-entries` entries (default 1) is not written.
+`all` and `+all` fail the domain, because such a policy authorizes every address. A network shorter than `--min-prefix4` (default 8) or `--min-prefix6` (default 16) fails it as well, and a list with fewer than `--min-entries` entries (default 1) is not written. Networks outside global unicast space, such as `10.0.0.0/8` or `fe80::/10`, are dropped with a warning unless `--allow-non-global` is given.
 
 The exit status is 0 on success, 1 when a domain's policy failed permanently or the result violates a guard, 2 for a usage error and 4 when a DNS query failed temporarily.
 

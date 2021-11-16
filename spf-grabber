@@ -27,15 +27,18 @@ shopt -s extglob
 readonly VERSION='1.0.0'
 readonly PROG='spf-grabber'
 readonly MAX_DEPTH=20
+readonly -a NON_GLOBAL4=('0.0.0.0/8' '10.0.0.0/8' '100.64.0.0/10' '127.0.0.0/8'
+  '169.254.0.0/16' '172.16.0.0/12' '192.0.0.0/24' '192.0.2.0/24' '192.168.0.0/16'
+  '198.18.0.0/15' '198.51.100.0/24' '203.0.113.0/24' '224.0.0.0/3')
 
 # Options
 opt_output='' opt_mode='' opt_cidr=0
-opt_min4=8 opt_min6=16 opt_min_entries=1
+opt_non_global=0 opt_min4=8 opt_min6=16 opt_min_entries=1
 opt_quiet=0 opt_verbose=0
 
 # Run state
 tmp_file='' out_dir='' out_base=''
-domains=() domain_args=() domain_files=() result=()
+domains=() domain_args=() domain_files=() result=() ng4=()
 declare -A domain_seen=() all_nets=() dns_cache=() dns_void=()
 
 # State of the domain given by the user that is being evaluated
@@ -44,7 +47,7 @@ declare -A u_nets=() u_stack=() u_done=()
 
 # Results of helper functions
 ret='' ip6=() dns_rr=() dns_isvoid=0
-net_key='' net_text='' net_len=0 net_cleared=0
+net_key='' net_text='' net_len=0 net_cleared=0 net_nonglobal=0
 t_kind='' t_pass=1 t_name='' t_addr='' t_len4='' t_len6=''
 
 ###
@@ -92,6 +95,7 @@ deduplicated and sorted, IPv4 before IPv6.
       --cidr                Always print a prefix length, also for single
                             addresses (/32, /128). Default: single addresses
                             are printed bare.
+      --allow-non-global    Keep networks outside global unicast space.
       --min-prefix4 BITS    Refuse IPv4 networks shorter than /BITS (default 8).
       --min-prefix6 BITS    Refuse IPv6 networks shorter than /BITS (default 16).
       --min-entries N       Fail when the final list has fewer than N entries
@@ -229,23 +233,31 @@ ipv6_format() {
 }
 
 ###
-# Validate a network and clear its host bits.
+# Validate a network, clear its host bits and classify it.
 # Globals:
+#   ng4 - Read: the non-global IPv4 ranges as "integer length".
 #   net_key - Set to the sort key: family, address in hex, '/', length.
 #   net_text, net_len - Set to the normalized network and its length.
 #   net_cleared - Set to 1 if host bits were cleared.
+#   net_nonglobal - Set to 1 if the network overlaps non-global space.
 # Arguments:
 #   $1 - Family, 4 or 6.
 #   $2 - Address.
 #   $3 - Prefix length; empty for a single address.
 net_parse() {
-  local len="${3}" net hex before
-  net_cleared=0
+  local len="${3}" net range rnet m hex before
+  net_nonglobal=0 net_cleared=0
   if [ "${1}" = 4 ]; then
     : "${len:=32}"
     if ! is_decimal "${len}" 0 32 || ! ipv4_parse "${2}"; then return 1; fi
     net=$((ret & (0xFFFFFFFF << (32 - len)) & 0xFFFFFFFF))
     if [ "${net}" -ne "${ret}" ]; then net_cleared=1; fi
+    # Aligned blocks overlap only if one contains the other.
+    for range in "${ng4[@]}"; do
+      rnet="${range% *}" m="${range#* }"
+      if [ "${len}" -lt "${m}" ]; then m="${len}"; fi
+      if [ "$((net >> (32 - m)))" -eq "$((rnet >> (32 - m)))" ]; then net_nonglobal=1; fi
+    done
     printf -v net_key '4%08x/%03d' "${net}" "${len}"
     net_text="$((net >> 24)).$((net >> 16 & 255)).$((net >> 8 & 255)).$((net & 255))/${len}"
   else
@@ -254,6 +266,13 @@ net_parse() {
     before="${ip6[*]}"
     ipv6_mask "${len}"
     if [ "${before}" != "${ip6[*]}" ]; then net_cleared=1; fi
+    # Non-global: not inside 2000::/3, or overlapping 2001:db8::/32
+    net=$(((ip6[0] << 16) | ip6[1])) m="${len}"
+    if [ "${m}" -gt 32 ]; then m=32; fi
+    if [ "${len}" -lt 3 ] || [ "$((ip6[0] & 0xE000))" -ne "$((0x2000))" ] \
+      || [ "$((net >> (32 - m)))" -eq "$((0x20010db8 >> (32 - m)))" ]; then
+      net_nonglobal=1
+    fi
     printf -v hex '%04x' "${ip6[@]}"
     printf -v net_key '6%s/%03d' "${hex}" "${len}"
     ipv6_format
@@ -412,7 +431,7 @@ spf_parse_term() {
 
 ###
 # Add a network to the result of the domain given by the user, after the
-# prefix length guard.
+# prefix length guard and the non-global filter.
 # Globals:
 #   u_nets - Extended.
 # Arguments:
@@ -427,6 +446,10 @@ spf_add() {
   if [ "${3}" = 6 ]; then min="${opt_min6}"; fi
   [ "${net_len}" -ge "${min}" ] || fail "${1}: ${2}: ${net_text} is shorter than the minimum /${min}" || return
   if [ "${net_cleared}" -eq 1 ]; then info "${1}: ${2}: host bits cleared, ${4}/${5} is ${net_text}"; fi
+  if [ "${net_nonglobal}" -eq 1 ] && [ "${opt_non_global}" -eq 0 ]; then
+    warn "${1}: ${2}: dropped ${net_text}, it is not global unicast"
+    return 0
+  fi
   info "${1}: ${2}: ${net_text}"
   u_nets["${net_key}"]="${net_text}"
 }
@@ -730,6 +753,7 @@ parse_args() {
         opt_mode="${value}"
         ;;
       --cidr) opt_cidr=1 ;;
+      --allow-non-global) opt_non_global=1 ;;
       --min-prefix4) opt_number "${name}" "${value}" 0 32 && opt_min4="${value}" ;;
       --min-prefix6) opt_number "${name}" "${value}" 0 128 && opt_min6="${value}" ;;
       --min-entries) opt_number "${name}" "${value}" 0 999999999 && opt_min_entries="${value}" ;;
@@ -753,7 +777,7 @@ parse_args() {
 # Arguments:
 #   $@ - Command-line arguments.
 main() {
-  local domain file
+  local domain file range
   trap 'if [ -n "${tmp_file}" ]; then rm -f -- "${tmp_file}"; fi' EXIT
   parse_args "$@"
   for domain in "${domain_args[@]}"; do add_domain "${domain}"; done
@@ -767,6 +791,10 @@ main() {
     die 1 'cannot run dig: install it with the package bind9-dnsutils or bind-utils'
   fi
   if [ -n "${opt_output}" ]; then check_output; fi
+  for range in "${NON_GLOBAL4[@]}"; do
+    ipv4_parse "${range%/*}"
+    ng4+=("${ret} ${range#*/}")
+  done
   for domain in "${domains[@]}"; do eval_user_domain "${domain}" || exit 1; done
   build_list || exit 1
   if [ "${#result[@]}" -lt "${opt_min_entries}" ]; then
