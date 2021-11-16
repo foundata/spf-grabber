@@ -17,6 +17,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Networks are validated and normalized, single addresses are printed without a prefix length, and IPv4 networks come before IPv6 networks.
 
+### Fixed
+
+- A DNS timeout or `SERVFAIL` no longer shrinks the list: the run writes nothing and exits with status 4.
+
 
 ## [1.0.0] - 2021-09-30
 

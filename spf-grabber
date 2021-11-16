@@ -35,14 +35,14 @@ opt_quiet=0 opt_verbose=0
 # Run state
 tmp_file='' out_dir='' out_base=''
 domains=() domain_args=() domain_files=() result=()
-declare -A domain_seen=() all_nets=()
+declare -A domain_seen=() all_nets=() dns_cache=() dns_void=()
 
 # State of the domain given by the user that is being evaluated
 u_domain=''
 declare -A u_nets=() u_stack=() u_done=()
 
 # Results of helper functions
-ret='' ip6=() dns_rr=()
+ret='' ip6=() dns_rr=() dns_isvoid=0
 net_key='' net_text='' net_cleared=0
 t_kind='' t_pass=1 t_name='' t_addr='' t_len4='' t_len6=''
 
@@ -101,6 +101,7 @@ Exit status:
   0  Success.
   1  A domain's policy failed permanently; nothing was written.
   2  Usage error.
+  4  A DNS query failed temporarily; nothing was written.
 EOF
 }
 
@@ -255,20 +256,33 @@ net_parse() {
 }
 
 ###
-# Query DNS.
+# Query DNS, once per name and type for the whole run.
 # Globals:
+#   dns_cache, dns_void - Answers of this run, read and extended.
 #   dns_rr - Set to the data of the answer records of the queried type.
+#   dns_isvoid - Set to 1 for NXDOMAIN or no record of the type, else 0.
 # Arguments:
 #   $1 - Context for messages.
 #   $2 - Name without trailing dot.
 #   $3 - Record type.
+# Outputs:
+#   Exits with status 4 on a temporary failure.
 dns_query() {
-  local out line rtype rdata
+  local key="${3} ${2}" out rc line rtype rdata status=''
   dns_rr=()
+  if [ -n "${dns_void[${key}]+set}" ]; then
+    dns_isvoid="${dns_void[${key}]}"
+    if [ "${dns_isvoid}" -eq 0 ]; then mapfile -t dns_rr <<<"${dns_cache[${key}]}"; fi
+    info "${1}: ${2} ${3}: cached, ${#dns_rr[@]} record(s)"
+    return 0
+  fi
   out="$(dig -r +noall +comments +answer +time=5 +tries=3 -t "${3}" -q "${2}." 2>/dev/null)"
-  # The answer section can also hold records of other types such as CNAME.
+  rc="$?"
+  # Comment lines carry the response code; the answer section can also hold
+  # records of other types such as CNAME.
   while IFS= read -r line; do
     case "${line}" in
+      ';; ->>HEADER<<-'*) status="${line#*status: }" status="${status%%,*}" ;;
       ';'* | '') ;;
       *)
         read -r _ _ _ rtype rdata <<<"${line}"
@@ -276,7 +290,18 @@ dns_query() {
         ;;
     esac
   done <<<"${out}"
-  info "${1}: ${2} ${3}: ${#dns_rr[@]} record(s)"
+  # dig exits with status 9 when no server replied.
+  if [ "${rc}" -ne 0 ]; then status="no reply, dig exit status ${rc}"; fi
+  case "${status}" in
+    NOERROR) ;;
+    NXDOMAIN) dns_rr=() ;;
+    *) die 4 "${1}: DNS query for ${2} ${3} failed temporarily (${status:-no response code}); nothing written" ;;
+  esac
+  dns_isvoid=$((${#dns_rr[@]} == 0))
+  dns_void["${key}"]="${dns_isvoid}"
+  printf -v rdata '%s\n' "${dns_rr[@]}"
+  dns_cache["${key}"]="${rdata%$'\n'}"
+  info "${1}: ${2} ${3}: ${status}, ${#dns_rr[@]} record(s)"
 }
 
 ###
@@ -313,7 +338,8 @@ txt_join() {
 }
 
 # SPF evaluation. The functions that evaluate a policy return 1 on a permanent
-# failure of the domain given by the user, after reporting it.
+# failure of the domain given by the user, after reporting it. A temporary DNS
+# failure ends the run in dns_query.
 
 ###
 # Turn a domain-spec into a query name: remove one trailing dot, lower-case
