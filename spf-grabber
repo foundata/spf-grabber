@@ -26,7 +26,7 @@ shopt -s extglob
 
 readonly VERSION='1.0.0'
 readonly PROG='spf-grabber'
-readonly MAX_DEPTH=20
+readonly RFC_LOOKUPS=10 RFC_VOIDS=2 RFC_MX_NAMES=10 HARD_LOOKUPS=100 MAX_DEPTH=20
 readonly -a NON_GLOBAL4=('0.0.0.0/8' '10.0.0.0/8' '100.64.0.0/10' '127.0.0.0/8'
   '169.254.0.0/16' '172.16.0.0/12' '192.0.0.0/24' '192.0.2.0/24' '192.168.0.0/16'
   '198.18.0.0/15' '198.51.100.0/24' '203.0.113.0/24' '224.0.0.0/3')
@@ -34,6 +34,7 @@ readonly -a NON_GLOBAL4=('0.0.0.0/8' '10.0.0.0/8' '100.64.0.0/10' '127.0.0.0/8'
 # Options
 opt_output='' opt_mode='' opt_cidr=0
 opt_non_global=0 opt_min4=8 opt_min6=16 opt_min_entries=1
+opt_strict=0
 opt_quiet=0 opt_verbose=0
 
 # Run state
@@ -42,7 +43,8 @@ domains=() domain_args=() domain_files=() result=() ng4=()
 declare -A domain_seen=() all_nets=() dns_cache=() dns_void=()
 
 # State of the domain given by the user that is being evaluated
-u_domain=''
+u_domain='' u_lookups=0 u_void4=0 u_void6=0
+u_warn_lookups=0 u_warn_voids=0
 declare -A u_nets=() u_stack=() u_done=()
 
 # Results of helper functions
@@ -100,6 +102,8 @@ deduplicated and sorted, IPv4 before IPv6.
       --min-prefix6 BITS    Refuse IPv6 networks shorter than /BITS (default 16).
       --min-entries N       Fail when the final list has fewer than N entries
                             (default 1; 0 allows an empty list).
+      --strict              Treat RFC 7208 processing-limit violations as
+                            permanent failures instead of warnings.
   -q, --quiet               Suppress warnings.
   -v, --verbose             Trace lookups and the origin of every network on
                             standard error.
@@ -430,6 +434,47 @@ spf_parse_term() {
 }
 
 ###
+# Count DNS lookups and void lookups of the domain given by the user, then
+# check the limits of RFC 7208 section 4.6.4, which warn or with --strict
+# fail, and the hard cap, which always fails.
+# Globals:
+#   u_lookups, u_void4, u_void6, u_warn_lookups, u_warn_voids - Modified.
+# Arguments:
+#   $1 - Context for messages.
+#   $2 - Additional DNS lookups.
+#   $3 - Additional void lookups, as an SPF check for IPv4 would count them.
+#   $4 - Additional void lookups, as an SPF check for IPv6 would count them.
+spf_count() {
+  u_lookups=$((u_lookups + ${2})) u_void4=$((u_void4 + ${3})) u_void6=$((u_void6 + ${4}))
+  [ "${u_lookups}" -le "${HARD_LOOKUPS}" ] || fail "${1}: more than ${HARD_LOOKUPS} DNS lookups" || return
+  if [ "${u_lookups}" -gt "${RFC_LOOKUPS}" ] && [ "${u_warn_lookups}" -eq 0 ]; then
+    u_warn_lookups=1
+    spf_limit "${1}" "more than ${RFC_LOOKUPS} DNS lookups" || return 1
+  fi
+  if [ "$((u_void4 > RFC_VOIDS || u_void6 > RFC_VOIDS))" -eq 1 ] && [ "${u_warn_voids}" -eq 0 ]; then
+    u_warn_voids=1
+    spf_limit "${1}" "more than ${RFC_VOIDS} void lookups" || return 1
+  fi
+  return 0
+}
+
+###
+# Report a processing-limit violation as a warning, or with --strict as a
+# permanent failure.
+# Arguments:
+#   $1 - Context for messages.
+#   $2 - Violation.
+# Returns:
+#   1 with --strict.
+spf_limit() {
+  if [ "${opt_strict}" -eq 0 ]; then
+    warn "${1}: ${2} (RFC 7208 section 4.6.4); SPF checkers may answer permerror"
+    return 0
+  fi
+  fail "${1}: ${2} (RFC 7208 section 4.6.4), a permanent failure with --strict"
+}
+
+###
 # Add a network to the result of the domain given by the user, after the
 # prefix length guard and the non-global filter.
 # Globals:
@@ -463,7 +508,7 @@ spf_add() {
 spf_mech_addr() {
   local kind="${t_kind}" len4="${t_len4:-32}" len6="${t_len6:-128}" name="${2}"
   local host rr family type len
-  local -a hosts answers
+  local -a hosts answers void
   if [ -n "${t_name}" ]; then
     if [ "${t_name}" != "${t_name#*%}" ]; then
       warn "${1}: '${3}' holds a macro, which is not supported; it adds nothing"
@@ -476,23 +521,29 @@ spf_mech_addr() {
   if [ "${kind}" = 'mx' ]; then
     dns_query "${1}" "${name}" MX
     answers=("${dns_rr[@]}") hosts=()
+    if [ "${dns_isvoid}" -eq 1 ]; then spf_count "${1}" 0 1 1 || return 1; fi
     for rr in "${answers[@]}"; do
       host="${rr#* }" host="${host%.}"
       # An empty exchange is a null MX (RFC 7505) and yields nothing.
       if [ -z "${host}" ]; then continue; fi
       if is_hostname "${host}"; then hosts+=("${host,,}"); else warn "${1}: '${3}': skipped exchange '${rr}'"; fi
     done
+    if [ "${#hosts[@]}" -gt "${RFC_MX_NAMES}" ]; then
+      spf_limit "${1}" "'${3}' has more than ${RFC_MX_NAMES} MX names" || return 1
+    fi
   fi
   for host in "${hosts[@]}"; do
     for family in 4 6; do
       type='A' len="${len4}"
       if [ "${family}" = 6 ]; then type='AAAA' len="${len6}"; fi
       dns_query "${1}" "${host}" "${type}"
-      answers=("${dns_rr[@]}")
+      void[family]="${dns_isvoid}" answers=("${dns_rr[@]}")
       for rr in "${answers[@]}"; do
         spf_add "${1}" "${3} (${host} ${type})" "${family}" "${rr}" "${len}" || return 1
       done
     done
+    # An SPF check queries one family, so each family counts on its own.
+    if [ "${kind}" = 'a' ]; then spf_count "${1}" 0 "${void[4]}" "${void[6]}" || return 1; fi
   done
 }
 
@@ -508,7 +559,7 @@ spf_mech_addr() {
 #   $5 - 'include' or 'redirect'.
 #   $6 - Target domain-spec.
 spf_descend() {
-  local sep=':' target chain
+  local sep=':' target chain lookups void4 void6
   if [ "${5}" = 'redirect' ]; then sep='='; fi
   if [ "${6}" != "${6#*%}" ]; then
     warn "${1}: '${5}${sep}${6}' holds a macro, which is not supported; it adds nothing"
@@ -519,13 +570,17 @@ spf_descend() {
   [ -z "${u_stack[${target}]+set}" ] || fail "${u_domain}${chain}: loop, ${target} is already being evaluated" || return
   [ "${3}" -lt "${MAX_DEPTH}" ] || fail "${u_domain}${chain}: recursion deeper than ${MAX_DEPTH} levels" || return
   if [ -n "${u_done[${target}]+set}" ]; then
-    info "${u_domain}${chain}: evaluated before"
-    return 0
+    # Evaluated once, counted again, as an SPF check would query it again.
+    read -r lookups void4 void6 <<<"${u_done[${target}]}"
+    info "${u_domain}${chain}: evaluated before, its ${lookups} DNS lookup(s) count again"
+    spf_count "${u_domain}${chain}" "${lookups}" "${void4}" "${void6}"
+    return
   fi
+  lookups="${u_lookups}" void4="${u_void4}" void6="${u_void6}"
   u_stack["${target}"]=1
   spf_eval "${target}" "$((${3} + 1))" "${chain}" || return 1
   unset "u_stack[${target}]"
-  u_done["${target}"]=1
+  u_done["${target}"]="$((u_lookups - lookups)) $((u_void4 - void4)) $((u_void6 - void6))"
 }
 
 ###
@@ -541,6 +596,7 @@ spf_eval() {
   local ctx="${u_domain}${3}" record='' count=0 rr term redirect=''
   local -a terms
   dns_query "${ctx}" "${1}" TXT
+  if [ "${dns_isvoid}" -eq 1 ] && [ "${2}" -gt 0 ]; then spf_count "${ctx}" 0 1 1 || return 1; fi
   for rr in "${dns_rr[@]}"; do
     txt_join "${rr}"
     case "${ret,,}" in 'v=spf1' | 'v=spf1 '*) record="${ret}" count=$((count + 1)) ;; *) ;; esac
@@ -565,6 +621,7 @@ spf_eval() {
         [ "${t_pass}" -eq 0 ] || fail "${ctx}: '${term}' authorizes every address, which cannot be a list"
         return
         ;;
+      include | a | mx | ptr | exists) spf_count "${ctx}" 1 0 0 || return 1 ;;
       *) ;;
     esac
     # A mechanism that does not pass is skipped without a DNS query.
@@ -577,6 +634,7 @@ spf_eval() {
     esac
   done
   [ -n "${redirect}" ] || return 0
+  spf_count "${ctx}" 1 0 0 || return 1
   spf_descend "${ctx}" "${1}" "${2}" "${3}" redirect "${redirect}"
 }
 
@@ -589,12 +647,13 @@ spf_eval() {
 #   $1 - Domain.
 eval_user_domain() {
   local key
-  u_domain="${1}"
+  u_domain="${1}" u_lookups=0 u_void4=0 u_void6=0
+  u_warn_lookups=0 u_warn_voids=0
   u_nets=() u_stack=() u_done=()
   u_stack["${1}"]=1
   spf_eval "${1}" 0 '' || return 1
   for key in "${!u_nets[@]}"; do all_nets["${key}"]="${u_nets[${key}]}"; done
-  info "${1}: ${#u_nets[@]} network(s)"
+  info "${1}: ${#u_nets[@]} network(s), ${u_lookups} DNS lookup(s)"
 }
 
 ###
@@ -757,6 +816,7 @@ parse_args() {
       --min-prefix4) opt_number "${name}" "${value}" 0 32 && opt_min4="${value}" ;;
       --min-prefix6) opt_number "${name}" "${value}" 0 128 && opt_min6="${value}" ;;
       --min-entries) opt_number "${name}" "${value}" 0 999999999 && opt_min_entries="${value}" ;;
+      --strict) opt_strict=1 ;;
       -q | --quiet) opt_quiet=1 ;;
       -v | --verbose) opt_verbose=1 ;;
       -h | --help)

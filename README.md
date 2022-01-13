@@ -61,6 +61,8 @@ The list holds IPv4 before IPv6 networks, each family sorted numerically, with I
 
 `all` and `+all` fail the domain, because such a policy authorizes every address. A network shorter than `--min-prefix4` (default 8) or `--min-prefix6` (default 16) fails it as well, and a list with fewer than `--min-entries` entries (default 1) is not written. Networks outside global unicast space, such as `10.0.0.0/8` or `fe80::/10`, are dropped with a warning unless `--allow-non-global` is given.
 
+RFC 7208 section 4.6.4 limits a policy to 10 terms that cause DNS lookups and to 2 void lookups. A violation is a warning by default and fails the domain with `--strict`.
+
 The exit status is 0 on success, 1 when a domain's policy failed permanently or the result violates a guard, 2 for a usage error and 4 when a DNS query failed temporarily.
 
 
