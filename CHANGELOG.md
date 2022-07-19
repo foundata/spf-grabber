@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `--output` writes the list to a file atomically; `--mode` sets the mode of a new file.
 - `--cidr` prints a prefix length for single addresses too.
 - Warnings when a policy exceeds the RFC 7208 processing limits; `--strict` turns them into failures.
+- `--keep-going` skips domains whose policy fails and then exits with status 3.
 
 ### Changed
 

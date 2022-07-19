@@ -34,7 +34,7 @@ readonly -a NON_GLOBAL4=('0.0.0.0/8' '10.0.0.0/8' '100.64.0.0/10' '127.0.0.0/8'
 # Options
 opt_output='' opt_mode='' opt_cidr=0
 opt_non_global=0 opt_min4=8 opt_min6=16 opt_min_entries=1
-opt_strict=0
+opt_keep_going=0 opt_strict=0
 opt_quiet=0 opt_verbose=0
 
 # Run state
@@ -102,6 +102,8 @@ deduplicated and sorted, IPv4 before IPv6.
       --min-prefix6 BITS    Refuse IPv6 networks shorter than /BITS (default 16).
       --min-entries N       Fail when the final list has fewer than N entries
                             (default 1; 0 allows an empty list).
+  -k, --keep-going          Skip domains whose policy fails permanently
+                            instead of failing the whole run.
       --strict              Treat RFC 7208 processing-limit violations as
                             permanent failures instead of warnings.
   -q, --quiet               Suppress warnings.
@@ -115,6 +117,7 @@ Exit status:
   1  A domain's policy failed permanently, or the result violates a guard;
      nothing was written.
   2  Usage error.
+  3  --keep-going skipped at least one domain; the list was written.
   4  A DNS query failed temporarily; nothing was written.
 EOF
 }
@@ -816,6 +819,7 @@ parse_args() {
       --min-prefix4) opt_number "${name}" "${value}" 0 32 && opt_min4="${value}" ;;
       --min-prefix6) opt_number "${name}" "${value}" 0 128 && opt_min6="${value}" ;;
       --min-entries) opt_number "${name}" "${value}" 0 999999999 && opt_min_entries="${value}" ;;
+      -k | --keep-going) opt_keep_going=1 ;;
       --strict) opt_strict=1 ;;
       -q | --quiet) opt_quiet=1 ;;
       -v | --verbose) opt_verbose=1 ;;
@@ -837,7 +841,7 @@ parse_args() {
 # Arguments:
 #   $@ - Command-line arguments.
 main() {
-  local domain file range
+  local domain file range skipped=0
   trap 'if [ -n "${tmp_file}" ]; then rm -f -- "${tmp_file}"; fi' EXIT
   parse_args "$@"
   for domain in "${domain_args[@]}"; do add_domain "${domain}"; done
@@ -855,12 +859,19 @@ main() {
     ipv4_parse "${range%/*}"
     ng4+=("${ret} ${range#*/}")
   done
-  for domain in "${domains[@]}"; do eval_user_domain "${domain}" || exit 1; done
+  for domain in "${domains[@]}"; do
+    if ! eval_user_domain "${domain}"; then
+      [ "${opt_keep_going}" -eq 1 ] || exit 1
+      err "${domain}: skipped, it contributes nothing (--keep-going)"
+      skipped=$((skipped + 1))
+    fi
+  done
   build_list || exit 1
   if [ "${#result[@]}" -lt "${opt_min_entries}" ]; then
     die 1 "the list has ${#result[@]} entries, fewer than --min-entries ${opt_min_entries}; nothing written"
   fi
   write_list || exit 1
+  if [ "${skipped}" -gt 0 ]; then exit 3; fi
   exit 0
 }
 
