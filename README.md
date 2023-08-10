@@ -63,6 +63,8 @@ The list holds IPv4 before IPv6 networks, each family sorted numerically, with I
 
 RFC 7208 section 4.6.4 limits a policy to 10 terms that cause DNS lookups and to 2 void lookups. A violation is a warning by default and fails the domain with `--strict`. `--keep-going` skips domains whose policy fails permanently instead of failing the whole run.
 
+`--resolver` queries the given DNS server instead of the system resolver; `--timeout` and `--tries` set the time and the attempts per query.
+
 The exit status is 0 on success, 1 when a domain's policy failed permanently or the result violates a guard, 2 for a usage error, 3 when `--keep-going` skipped at least one domain and 4 when a DNS query failed temporarily.
 
 

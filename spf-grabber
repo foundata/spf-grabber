@@ -34,7 +34,7 @@ readonly -a NON_GLOBAL4=('0.0.0.0/8' '10.0.0.0/8' '100.64.0.0/10' '127.0.0.0/8'
 # Options
 opt_output='' opt_mode='' opt_cidr=0
 opt_non_global=0 opt_min4=8 opt_min6=16 opt_min_entries=1
-opt_keep_going=0 opt_strict=0
+opt_keep_going=0 opt_strict=0 opt_resolver='' opt_timeout=5 opt_tries=3
 opt_quiet=0 opt_verbose=0
 
 # Run state
@@ -106,6 +106,10 @@ deduplicated and sorted, IPv4 before IPv6.
                             instead of failing the whole run.
       --strict              Treat RFC 7208 processing-limit violations as
                             permanent failures instead of warnings.
+  -r, --resolver ADDRESS    Query this DNS server instead of the system
+                            resolver.
+      --timeout SECONDS     Per-query timeout (default 5).
+      --tries N             Attempts per query (default 3).
   -q, --quiet               Suppress warnings.
   -v, --verbose             Trace lookups and the origin of every network on
                             standard error.
@@ -291,6 +295,7 @@ net_parse() {
 ###
 # Query DNS, once per name and type for the whole run.
 # Globals:
+#   opt_resolver, opt_timeout, opt_tries - Read.
 #   dns_cache, dns_void - Answers of this run, read and extended.
 #   dns_rr - Set to the data of the answer records of the queried type.
 #   dns_isvoid - Set to 1 for NXDOMAIN or no record of the type, else 0.
@@ -302,6 +307,7 @@ net_parse() {
 #   Exits with status 4 on a temporary failure.
 dns_query() {
   local key="${3} ${2}" out rc line rtype rdata status=''
+  local -a cmd
   dns_rr=()
   if [ -n "${dns_void[${key}]+set}" ]; then
     dns_isvoid="${dns_void[${key}]}"
@@ -309,7 +315,9 @@ dns_query() {
     info "${1}: ${2} ${3}: cached, ${#dns_rr[@]} record(s)"
     return 0
   fi
-  out="$(dig -r +noall +comments +answer +time=5 +tries=3 -t "${3}" -q "${2}." 2>/dev/null)"
+  cmd=(dig -r +noall +comments +answer "+time=${opt_timeout}" "+tries=${opt_tries}")
+  if [ -n "${opt_resolver}" ]; then cmd+=("@${opt_resolver}"); fi
+  out="$("${cmd[@]}" -t "${3}" -q "${2}." 2>/dev/null)"
   rc="$?"
   # Comment lines carry the response code; the answer section can also hold
   # records of other types such as CNAME.
@@ -808,13 +816,13 @@ parse_args() {
       --) domain_args+=("$@") && break ;;
       --*=*) name="${arg%%=*}" value="${arg#*=}" has_value=1 ;;
       --*) name="${arg}" ;;
-      -[fo]?*) name="${arg:0:2}" value="${arg:2}" has_value=1 ;;
+      -[for]?*) name="${arg:0:2}" value="${arg:2}" has_value=1 ;;
       -[!-]?*) name="${arg:0:2}" && set -- "-${arg:2}" "$@" ;;
       -?) name="${arg}" ;;
       *) domain_args+=("${arg}") && continue ;;
     esac
     case "${name}" in
-      -[fo] | --domains-file | --output | --mode | --min-prefix[46] | --min-entries)
+      -[for] | --domains-file | --output | --mode | --min-prefix[46] | --min-entries | --resolver | --timeout | --tries)
         if [ "${has_value}" -eq 0 ]; then
           [ "$#" -gt 0 ] || usage_error "option '${name}' requires a value"
           value="${1}"
@@ -840,6 +848,14 @@ parse_args() {
       --min-entries) opt_number "${name}" "${value}" 0 999999999 && opt_min_entries="${value}" ;;
       -k | --keep-going) opt_keep_going=1 ;;
       --strict) opt_strict=1 ;;
+      -r | --resolver)
+        if ! ipv4_parse "${value}" && ! ipv6_parse "${value}" && ! is_hostname "${value%.}"; then
+          usage_error "invalid resolver '${value}': expected an IP address or a host name"
+        fi
+        opt_resolver="${value}"
+        ;;
+      --timeout) opt_number "${name}" "${value}" 1 999 && opt_timeout="${value}" ;;
+      --tries) opt_number "${name}" "${value}" 1 99 && opt_tries="${value}" ;;
       -q | --quiet) opt_quiet=1 ;;
       -v | --verbose) opt_verbose=1 ;;
       -h | --help)
