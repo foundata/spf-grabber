@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `--cidr` prints a prefix length for single addresses too.
 - Warnings when a policy exceeds the RFC 7208 processing limits; `--strict` turns them into failures.
 - `--keep-going` skips domains whose policy fails and then exits with status 3.
+- A warning when the list may be broader than the policy.
 
 ### Changed
 
