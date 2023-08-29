@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `--keep-going` skips domains whose policy fails and then exits with status 3.
 - A warning when the list may be broader than the policy.
 - `--resolver`, `--timeout` and `--tries` for the DNS queries.
+- `-4` and `-6` print one address family only.
 
 ### Changed
 
