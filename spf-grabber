@@ -385,15 +385,45 @@ txt_join() {
 # failure ends the run in dns_query.
 
 ###
-# Turn a domain-spec into a query name: remove one trailing dot, lower-case
+# Expand the macros of a domain-spec (RFC 7208 section 7): %{d}, %%, %_, %-.
+# Globals:
+#   ret - Set to the expansion.
+# Arguments:
+#   $1 - Domain-spec.
+#   $2 - Current domain.
+# Returns:
+#   0 if expanded, 1 if another macro needs a concrete sender, 2 on a syntax
+#   error.
+spf_expand() {
+  local rest="${1}" pct='%' status=0
+  ret=''
+  while :; do
+    ret+="${rest%%"${pct}"*}"
+    [ "${rest}" != "${rest#*"${pct}"}" ] || return "${status}"
+    rest="${rest#*"${pct}"}"
+    case "${rest}" in
+      '{d}'*) ret+="${2}" rest="${rest:3}" ;;
+      '{'[slodiphvSLODIPHV]*([0-9])?([rR])*([-.+,/_=])'}'*) status=1 rest="${rest#*\}}" ;;
+      '%'*) ret+='%' rest="${rest:1}" ;;
+      '_'*) ret+=' ' rest="${rest:1}" ;;
+      '-'*) ret+='%20' rest="${rest:1}" ;;
+      *) return 2 ;;
+    esac
+  done
+}
+
+###
+# Turn an expanded domain-spec into a query name: truncate it from the left to
+# 253 characters (RFC 7208 section 7.3), remove one trailing dot, lower-case
 # and check it.
 # Globals:
 #   ret - Set to the name.
 # Arguments:
-#   $1 - Domain-spec.
+#   $1 - Expanded domain-spec.
 spf_target_name() {
-  ret="${1%.}"
-  ret="${ret,,}"
+  local name="${1%.}"
+  while [ "${#name}" -gt 253 ] && [ "${name}" != "${name#*.}" ]; do name="${name#*.}"; done
+  ret="${name,,}"
   is_hostname "${ret}"
 }
 
@@ -442,8 +472,10 @@ spf_parse_term() {
       esac
       ;;
   esac
-  # A name with a macro is not checked; such a term adds nothing later.
-  case "${t_name}" in '' | *%*) return 0 ;; *) spf_target_name "${t_name}" ;; esac
+  [ -n "${t_name}" ] || return 0
+  # A placeholder domain checks the macro syntax and the expanded name.
+  spf_expand "${t_name}" 'example.com'
+  case "$?" in 0) spf_target_name "${ret}" ;; 1) return 0 ;; *) return 1 ;; esac
 }
 
 ###
@@ -540,11 +572,11 @@ spf_mech_addr() {
   local host rr family type len
   local -a hosts answers void
   if [ -n "${t_name}" ]; then
-    if [ "${t_name}" != "${t_name#*%}" ]; then
-      warn "${1}: '${3}' holds a macro, which is not supported; it adds nothing"
+    if ! spf_expand "${t_name}" "${2}"; then
+      warn "${1}: '${3}' needs a concrete sender for its macro, it adds nothing"
       return 0
     fi
-    spf_target_name "${t_name}" || fail "${1}: '${3}' names an invalid domain" || return
+    spf_target_name "${ret}" || fail "${1}: '${3}' names an invalid domain" || return
     name="${ret}"
   fi
   hosts=("${name}")
@@ -591,11 +623,11 @@ spf_mech_addr() {
 spf_descend() {
   local sep=':' target chain lookups void4 void6
   if [ "${5}" = 'redirect' ]; then sep='='; fi
-  if [ "${6}" != "${6#*%}" ]; then
-    warn "${1}: '${5}${sep}${6}' holds a macro, which is not supported; it adds nothing"
+  if ! spf_expand "${6}" "${2}"; then
+    warn "${1}: '${5}${sep}${6}' needs a concrete sender for its macro, it adds nothing"
     return 0
   fi
-  spf_target_name "${6}" || fail "${1}: '${5}${sep}${6}' names an invalid domain" || return
+  spf_target_name "${ret}" || fail "${1}: '${5}${sep}${6}' names an invalid domain" || return
   target="${ret}" chain="${4} > ${5}${sep}${ret}"
   [ -z "${u_stack[${target}]+set}" ] || fail "${u_domain}${chain}: loop, ${target} is already being evaluated" || return
   [ "${3}" -lt "${MAX_DEPTH}" ] || fail "${u_domain}${chain}: recursion deeper than ${MAX_DEPTH} levels" || return

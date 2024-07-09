@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A warning when the list may be broader than the policy.
 - `--resolver`, `--timeout` and `--tries` for the DNS queries.
 - `-4` and `-6` print one address family only.
+- Expansion of the `%{d}` macro in domain names.
 
 ### Changed
 
