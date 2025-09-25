@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Bash required for: arrays, case conversion
+#
+# Fake dig for the spf-grabber tests. It accepts only the invocation that
+# spf-grabber uses,
+#
+#   dig -r +noall +comments +answer +time=N +tries=N [@SERVER] -t TYPE -q NAME.
+#
+# answers from a zone fixture in the output format of BIND 9.18 dig for that
+# invocation, and logs every query. Any other invocation is a usage error with
+# exit status 1.
+#
+# Environment:
+#   FAKE_DIG_ZONE - Zone fixture, one record per line: NAME TYPE DATA. Blank
+#                   lines and lines starting with '#' are ignored. DATA is the
+#                   record data as dig prints it, for example TXT as quoted
+#                   character-strings. Special DATA values:
+#                     !TIMEOUT    no reply: dig's error lines, exit status 9
+#                     !RCODE      that response code (NXDOMAIN, SERVFAIL,
+#                                 REFUSED, FORMERR, ...) without an answer
+#                   TYPE '*' applies a special value to every type. A name
+#                   without a record of the queried type answers NOERROR
+#                   without records, a name without any line NXDOMAIN. A CNAME
+#                   record is followed: the answer holds the CNAME and the
+#                   records of the target.
+#   FAKE_DIG_LOG  - If set, gets one line "NAME TYPE" per query.
+#   FAKE_DIG_ARGS - If set, gets one line with +time, +tries and server per
+#                   query.
+#
+# SPDX-FileCopyrightText: foundata GmbH <https://foundata.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+set -u
+export LC_ALL='C'
+
+readonly ZONE="${FAKE_DIG_ZONE:?FAKE_DIG_ZONE is not set}"
+
+###
+# Report a usage error like dig does and exit with status 1.
+# Arguments:
+#   $@ - Message.
+usage() {
+  printf 'fake-dig: %s\n' "$*" >&2
+  exit 1
+}
+
+###
+# Collect the zone lines of a name and type.
+# Globals:
+#   ZONE - Read.
+#   found - Set to the data of the matching lines.
+#   exists - Set to 1 if the name has any line.
+# Arguments:
+#   $1 - Name, lower case, without trailing dot.
+#   $2 - Type.
+lookup() {
+  local name type data
+  found=() exists=0
+  while read -r name type data; do
+    case "${name}" in '' | '#'*) continue ;; *) ;; esac
+    name="${name%.}"
+    if [ "${name,,}" != "${1}" ]; then continue; fi
+    exists=1
+    if [ "${type^^}" = "${2}" ] || [ "${type}" = '*' ]; then found+=("${data}"); fi
+  done <"${ZONE}"
+}
+
+###
+# Main entry point.
+# Arguments:
+#   $@ - dig arguments.
+main() {
+  local want time='' tries='' server='' qtype='' qname='' name status='NOERROR' hop
+  local -a answer=()
+  for want in -r +noall +comments +answer; do
+    [ "${1:-}" = "${want}" ] || usage "expected '${want}', got '${1:-}'"
+    shift
+  done
+  while [ "$#" -gt 0 ]; do
+    case "${1}" in
+      +time=[1-9]*) time="${1#*=}" ;;
+      +tries=[1-9]*) tries="${1#*=}" ;;
+      @?*) server="${1#@}" ;;
+      -t) qtype="${2:-}" && shift ;;
+      -q) qname="${2:-}" && shift ;;
+      *) usage "unexpected argument '${1}'" ;;
+    esac
+    shift
+  done
+  if [ -z "${time}" ] || [ -z "${tries}" ] || [ -z "${qtype}" ]; then usage 'missing +time, +tries or -t'; fi
+  case "${qname}" in ?*.) ;; *) usage "query name without trailing dot: '${qname}'" ;; esac
+  if [ -n "${FAKE_DIG_LOG:-}" ]; then printf '%s %s\n' "${qname}" "${qtype}" >>"${FAKE_DIG_LOG}"; fi
+  if [ -n "${FAKE_DIG_ARGS:-}" ]; then
+    printf 'time=%s tries=%s server=%s\n' "${time}" "${tries}" "${server}" >>"${FAKE_DIG_ARGS}"
+  fi
+  name="${qname%.}" name="${name,,}"
+  for hop in 1 2 3 4 5 6 7 8; do
+    lookup "${name}" CNAME
+    if [ "${qtype}" = 'CNAME' ] || [ "${#found[@]}" -eq 0 ] || [ "${hop}" -eq 8 ]; then break; fi
+    answer+=("$(printf '%s.\t300\tIN\tCNAME\t%s' "${name}" "${found[0]}")")
+    name="${found[0]%.}" name="${name,,}"
+  done
+  lookup "${name}" "${qtype}"
+  case "${found[0]:-}" in
+    '!TIMEOUT')
+      printf ';; communications error to %s#53: timed out\n' "${server:-127.0.0.53}"
+      printf ';; no servers could be reached\n'
+      exit 9
+      ;;
+    '!'*) status="${found[0]#!}" found=() ;;
+    *) if [ "${exists}" -eq 0 ]; then status='NXDOMAIN'; fi ;;
+  esac
+  for want in "${found[@]}"; do
+    answer+=("$(printf '%s.\t300\tIN\t%s\t%s' "${name}" "${qtype}" "${want}")")
+  done
+  printf ';; Got answer:\n'
+  printf ';; ->>HEADER<<- opcode: QUERY, status: %s, id: %d\n' "${status}" "$((RANDOM + 1))"
+  printf ';; flags: qr rd ra; QUERY: 1, ANSWER: %d, AUTHORITY: 0, ADDITIONAL: 1\n\n' "${#answer[@]}"
+  printf ';; OPT PSEUDOSECTION:\n; EDNS: version: 0, flags:; udp: 1232\n'
+  if [ "${#answer[@]}" -gt 0 ]; then
+    printf ';; ANSWER SECTION:\n'
+    printf '%s\n' "${answer[@]}" ''
+  fi
+}
+
+main "$@"

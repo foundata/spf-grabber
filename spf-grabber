@@ -41,7 +41,7 @@ opt_keep_going=0 opt_strict=0 opt_resolver='' opt_timeout=5 opt_tries=3
 opt_quiet=0 opt_verbose=0
 
 # Run state
-tmp_file='' out_dir='' out_base=''
+dig_bin='' tmp_file='' out_dir='' out_base=''
 domains=() domain_args=() domain_files=() result=() ng4=()
 declare -A domain_seen=() all_nets=() dns_cache=() dns_void=()
 
@@ -120,6 +120,9 @@ deduplicated and sorted, IPv4 before IPv6.
                             standard error.
   -h, --help                Show help and exit.
   -V, --version             Show the version and exit.
+
+Environment:
+  SPF_GRABBER_DIG           The dig executable to run (default: dig in PATH).
 
 Exit status:
   0  Success.
@@ -300,7 +303,7 @@ net_parse() {
 ###
 # Query DNS, once per name and type for the whole run.
 # Globals:
-#   opt_resolver, opt_timeout, opt_tries - Read.
+#   dig_bin, opt_resolver, opt_timeout, opt_tries - Read.
 #   dns_cache, dns_void - Answers of this run, read and extended.
 #   dns_rr - Set to the data of the answer records of the queried type.
 #   dns_isvoid - Set to 1 for NXDOMAIN or no record of the type, else 0.
@@ -320,7 +323,7 @@ dns_query() {
     info "${1}: ${2} ${3}: cached, ${#dns_rr[@]} record(s)"
     return 0
   fi
-  cmd=(dig -r +noall +comments +answer "+time=${opt_timeout}" "+tries=${opt_tries}")
+  cmd=("${dig_bin}" -r +noall +comments +answer "+time=${opt_timeout}" "+tries=${opt_tries}")
   if [ -n "${opt_resolver}" ]; then cmd+=("@${opt_resolver}"); fi
   out="$("${cmd[@]}" -t "${3}" -q "${2}." 2>/dev/null)"
   rc="$?"
@@ -941,8 +944,9 @@ main() {
     read_domain_lines <"${file}"
   done
   [ "${#domains[@]}" -gt 0 ] || usage_error 'no domain given'
-  if ! command -v dig >/dev/null 2>&1; then
-    die 1 'cannot run dig: install it with the package bind9-dnsutils or bind-utils'
+  dig_bin="${SPF_GRABBER_DIG:-dig}"
+  if ! command -v -- "${dig_bin}" >/dev/null 2>&1; then
+    die 1 "cannot run '${dig_bin}': install dig (bind9-dnsutils or bind-utils) or set SPF_GRABBER_DIG"
   fi
   if [ -n "${opt_output}" ]; then check_output; fi
   for range in "${NON_GLOBAL4[@]}"; do

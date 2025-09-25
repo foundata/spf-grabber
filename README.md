@@ -14,6 +14,7 @@ Collect the IPv4 and IPv6 networks that the SPF records of mail domains authoriz
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Usage](#usage)
+- [Running the tests](#tests)
 - [Licensing, copyright](#licensing-copyright)
   - [Trademarks](#trademarks)
 - [Author information](#author-information)
@@ -31,7 +32,7 @@ Only a complete list is written: a permanent failure of a policy, a guard violat
 ## Requirements<a id="requirements"></a>
 
 - Bash 4.4 or newer. The script checks the version when it starts.
-- `dig` from BIND 9.
+- `dig` from BIND 9. The environment variable `SPF_GRABBER_DIG` names another executable.
 - GNU coreutils: `sort`, `mktemp`, `mv`, `chmod`, `rm` and `cat`. `--output` uses `mv -T` and `chmod --reference`, which are GNU options.
 - A DNS resolver.
 
@@ -72,6 +73,17 @@ RFC 7208 section 4.6.4 limits a policy to 10 terms that cause DNS lookups and to
 `--resolver` queries the given DNS server instead of the system resolver; `--timeout` and `--tries` set the time and the attempts per query.
 
 The exit status is 0 on success, 1 when a domain's policy failed permanently or the result violates a guard, 2 for a usage error, 3 when `--keep-going` skipped at least one domain and 4 when a DNS query failed temporarily. `SIGHUP`, `SIGINT` and `SIGTERM` end a run with 129, 130 and 143; nothing is written.
+
+
+## Running the tests<a id="tests"></a>
+
+The tests need Bash and GNU coreutils and no network: `tests/fake-dig` answers from zone fixtures in place of `dig`. Run them as a regular user, not as root:
+
+```sh
+bash tests/run.sh
+```
+
+The runner prints one line per test and a summary, and exits with status 1 if a test failed. It keeps its temporary files below `TMPDIR`, by default `/var/tmp`, and removes them at the end.
 
 
 ## Licensing, copyright<a id="licensing-copyright"></a>

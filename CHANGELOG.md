@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `--resolver`, `--timeout` and `--tries` for the DNS queries.
 - `-4` and `-6` print one address family only.
 - Expansion of the `%{d}` macro in domain names.
+- `SPF_GRABBER_DIG` names the `dig` executable to run.
 
 ### Changed
 
