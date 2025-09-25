@@ -1,5 +1,10 @@
 # spf-grabber
 
+<!--
+SPDX-FileCopyrightText: foundata GmbH <https://foundata.com>
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
 Collect the IPv4 and IPv6 networks that the SPF records of mail domains authorize, as a validated list for firewall aliases and allowlists.
 
 
@@ -10,6 +15,7 @@ Collect the IPv4 and IPv6 networks that the SPF records of mail domains authoriz
 - [Installation](#installation)
 - [Usage](#usage)
 - [Licensing, copyright](#licensing-copyright)
+  - [Trademarks](#trademarks)
 - [Author information](#author-information)
 
 
@@ -70,9 +76,21 @@ The exit status is 0 on success, 1 when a domain's policy failed permanently or 
 
 ## Licensing, copyright<a id="licensing-copyright"></a>
 
+<!--REUSE-IgnoreStart-->
+<!-- should match SPDX-PackageSupplier -->
 Copyright (c) 2021, foundata GmbH <https://foundata.com>
 
-This project is licensed under the [GNU General Public License v3.0](https://www.gnu.org/licenses/gpl-3.0.html) or later. See [`LICENSE`](./LICENSE) for the full text.
+This project is licensed under the GNU General Public License v3.0 or later (SPDX-License-Identifier: `GPL-3.0-or-later`), see [`LICENSES/GPL-3.0-or-later.txt`](./LICENSES/GPL-3.0-or-later.txt) for the full text.
+
+The [`REUSE.toml`](./REUSE.toml) file provides detailed licensing and copyright information in a human- and machine-readable format. This includes parts that may be subject to different licensing or usage terms, such as third-party components. The repository conforms to the [REUSE specification](https://reuse.software/spec/). You can use [`reuse spdx`](https://reuse.readthedocs.io/en/latest/readme.html#cli) to create an [SPDX software bill of materials (SBOM)](https://en.wikipedia.org/wiki/Software_Package_Data_Exchange).
+<!--REUSE-IgnoreEnd-->
+
+
+### Trademarks<a id="trademarks"></a>
+
+Own and licensed trademarks used in this repository:
+
+- foundata® is a trademark of [IPAM GmbH](https://ipam-services.com/), registered in Germany, the European Union, licensed to [foundata GmbH](https://foundata.com/).
 
 
 ## Author information<a id="author-information"></a>

@@ -4,6 +4,9 @@
 # Resolve the SPF policies (RFC 7208) of mail domains and print the IPv4 and
 # IPv6 networks they authorize as a validated, normalized, deduplicated and
 # sorted list for firewall aliases and mail software allowlists.
+#
+# SPDX-FileCopyrightText: foundata GmbH <https://foundata.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
 
 # The version check comes first and uses syntax that other shells can parse.
 if [ -z "${BASH_VERSION:-}" ]; then
