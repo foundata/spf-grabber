@@ -913,12 +913,26 @@ parse_args() {
 }
 
 ###
+# Remove the temporary output file on every exit path.
+# Globals:
+#   tmp_file - Read.
+# shellcheck disable=SC2329 # invoked by the EXIT trap
+cleanup() {
+  local status="$?"
+  if [ -n "${tmp_file}" ]; then rm -f -- "${tmp_file}"; fi
+  exit "${status}"
+}
+
+###
 # Main entry point.
 # Arguments:
 #   $@ - Command-line arguments.
 main() {
   local domain file range skipped=0
-  trap 'if [ -n "${tmp_file}" ]; then rm -f -- "${tmp_file}"; fi' EXIT
+  trap cleanup EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   parse_args "$@"
   for domain in "${domain_args[@]}"; do add_domain "${domain}"; done
   for file in "${domain_files[@]}"; do

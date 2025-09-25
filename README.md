@@ -71,7 +71,7 @@ RFC 7208 section 4.6.4 limits a policy to 10 terms that cause DNS lookups and to
 
 `--resolver` queries the given DNS server instead of the system resolver; `--timeout` and `--tries` set the time and the attempts per query.
 
-The exit status is 0 on success, 1 when a domain's policy failed permanently or the result violates a guard, 2 for a usage error, 3 when `--keep-going` skipped at least one domain and 4 when a DNS query failed temporarily.
+The exit status is 0 on success, 1 when a domain's policy failed permanently or the result violates a guard, 2 for a usage error, 3 when `--keep-going` skipped at least one domain and 4 when a DNS query failed temporarily. `SIGHUP`, `SIGINT` and `SIGTERM` end a run with 129, 130 and 143; nothing is written.
 
 
 ## Licensing, copyright<a id="licensing-copyright"></a>

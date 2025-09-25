@@ -29,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Networks are validated and normalized, single addresses are printed without a prefix length, and IPv4 networks come before IPv6 networks.
 - `+all`, networks shorter than `--min-prefix4` or `--min-prefix6` and lists with fewer than `--min-entries` entries fail the run.
 - Networks outside global unicast space are dropped unless `--allow-non-global` is given.
+- SIGHUP, SIGINT and SIGTERM end the run with exit status 129, 130 or 143.
 
 ### Fixed
 
