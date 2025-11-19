@@ -1,0 +1,224 @@
+# Tests: the output file.
+#
+# Sourced by tests/run.sh, which provides the helper functions and the
+# variables rc, out, err, ret, TOOL, WORK, OUT_DIR, REAL_CHMOD and FAKE_DIG_*.
+#
+# SPDX-FileCopyrightText: foundata GmbH <https://foundata.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# shellcheck shell=bash
+# shellcheck disable=SC2154 # the variables named above are set by tests/run.sh
+
+begin '--output creates the file with mode 0644 regardless of the umask'
+simple_zone
+(
+  umask 077
+  run -o "${OUT_DIR}/list.txt" example.com
+  printf '%s' "${rc}" >"${WORK}/rc"
+)
+slurp "${WORK}/rc" && rc="${ret}"
+expect_rc 0
+expect_file "${OUT_DIR}/list.txt" '45.67.89.0/24' '2a0f:1234:5678::/48'
+expect_mode "${OUT_DIR}/list.txt" 644
+expect_files 'list.txt'
+end
+
+begin '--output with a relative file name in the current directory'
+simple_zone
+(
+  cd -- "${OUT_DIR}" || exit 1
+  run -o list.txt example.com
+  printf '%s' "${rc}" >"${WORK}/rc"
+)
+slurp "${WORK}/rc" && rc="${ret}"
+expect_rc 0
+expect_file "${OUT_DIR}/list.txt" '45.67.89.0/24' '2a0f:1234:5678::/48'
+end
+
+begin '--output replaces the file atomically, a reader keeps the old list'
+simple_zone
+printf '%s\n' '81.2.69.144' '81.2.69.145' >"${OUT_DIR}/list.txt"
+before="$(stat -c %i "${OUT_DIR}/list.txt")"
+exec 3<"${OUT_DIR}/list.txt"
+run -o "${OUT_DIR}/list.txt" example.com
+IFS= read -r -d '' held <&3 || :
+exec 3<&-
+expect_rc 0
+expect_out
+if [ "${held}" != $'81.2.69.144\n81.2.69.145\n' ]; then problem "the open file changed: ${held}"; fi
+after="$(stat -c %i "${OUT_DIR}/list.txt")"
+if [ "${after}" = "${before}" ]; then problem 'the file was written in place'; fi
+expect_file "${OUT_DIR}/list.txt" '45.67.89.0/24' '2a0f:1234:5678::/48'
+expect_files 'list.txt'
+end
+
+begin '--output leaves an unchanged file untouched: same inode and mtime'
+simple_zone
+run -o "${OUT_DIR}/list.txt" example.com
+touch -d '2001-02-03 04:05:06' "${OUT_DIR}/list.txt"
+before="$(state "${OUT_DIR}/list.txt")"
+run -o "${OUT_DIR}/list.txt" -v example.com
+expect_rc 0
+expect_state "${OUT_DIR}/list.txt" "${before}"
+expect_err 'list.txt: unchanged'
+expect_files 'list.txt'
+end
+
+begin '--output with --mode on an unchanged file sets the mode, keeps the mtime'
+simple_zone
+run -o "${OUT_DIR}/list.txt" example.com
+touch -d '2001-02-03 04:05:06' "${OUT_DIR}/list.txt"
+before="$(state "${OUT_DIR}/list.txt")"
+run -o "${OUT_DIR}/list.txt" --mode 0600 example.com
+expect_rc 0
+expect_state "${OUT_DIR}/list.txt" "${before% *} 600"
+end
+
+begin '--output keeps the old file on exit status 1'
+record 'v=spf1 ip4:45.67.89.4 +all'
+printf '%s\n' 'old' >"${OUT_DIR}/list.txt"
+touch -d '2001-02-03 04:05:06' "${OUT_DIR}/list.txt"
+before="$(state "${OUT_DIR}/list.txt")"
+run -o "${OUT_DIR}/list.txt" example.com
+expect_rc 1
+expect_state "${OUT_DIR}/list.txt" "${before}"
+expect_file "${OUT_DIR}/list.txt" 'old'
+expect_files 'list.txt'
+end
+
+begin '--output keeps the old file when the list is shorter than --min-entries'
+record 'v=spf1 ip4:45.67.89.4 -all'
+printf '%s\n' 'old' >"${OUT_DIR}/list.txt"
+run -o "${OUT_DIR}/list.txt" --min-entries 2 example.com
+expect_rc 1
+expect_file "${OUT_DIR}/list.txt" 'old'
+expect_files 'list.txt'
+end
+
+begin '--output keeps the old file on exit status 4'
+zone <<'EOF'
+example.com TXT "v=spf1 ip4:45.67.89.4 include:_spf.example.net -all"
+_spf.example.net TXT !TIMEOUT
+EOF
+printf '%s\n' 'old' >"${OUT_DIR}/list.txt"
+touch -d '2001-02-03 04:05:06' "${OUT_DIR}/list.txt"
+before="$(state "${OUT_DIR}/list.txt")"
+run -o "${OUT_DIR}/list.txt" example.com
+expect_rc 4
+expect_state "${OUT_DIR}/list.txt" "${before}"
+expect_files 'list.txt'
+end
+
+begin '--mode sets the mode of a new file'
+simple_zone
+run -o "${OUT_DIR}/list.txt" --mode 0640 example.com
+expect_rc 0
+expect_mode "${OUT_DIR}/list.txt" 640
+end
+
+begin '--output keeps the mode of an existing file unless --mode is given'
+simple_zone
+printf '%s\n' 'old' >"${OUT_DIR}/list.txt"
+"${REAL_CHMOD}" 0600 "${OUT_DIR}/list.txt"
+run -o "${OUT_DIR}/list.txt" example.com
+expect_rc 0
+expect_mode "${OUT_DIR}/list.txt" 600
+printf '%s\n' 'old' >"${OUT_DIR}/list.txt"
+run -o "${OUT_DIR}/list.txt" --mode=644 example.com
+expect_rc 0
+expect_mode "${OUT_DIR}/list.txt" 644
+end
+
+begin '--output writes an empty file for an empty list with --min-entries 0'
+record 'v=spf1'
+run -o "${OUT_DIR}/list.txt" --min-entries 0 example.com
+expect_rc 0
+expect_file "${OUT_DIR}/list.txt"
+end
+
+begin '--output: a missing directory is exit status 1 before any DNS query'
+simple_zone
+run -o "${OUT_DIR}/missing/list.txt" example.com
+expect_rc 1
+expect_err "the output directory '${OUT_DIR}/missing' does not exist"
+expect_query_count 0
+end
+
+begin '--output: an unwritable directory is exit status 1 before any DNS query'
+simple_zone
+mkdir -- "${OUT_DIR}/ro"
+"${REAL_CHMOD}" 0555 "${OUT_DIR}/ro"
+run -o "${OUT_DIR}/ro/list.txt" example.com
+"${REAL_CHMOD}" 0755 "${OUT_DIR}/ro"
+expect_rc 1
+expect_err "the output directory '${OUT_DIR}/ro' is not writable"
+expect_query_count 0
+end
+
+begin '--output: a directory or a symbolic link is not replaced'
+simple_zone
+mkdir -- "${OUT_DIR}/dir"
+printf '%s\n' 'old' >"${OUT_DIR}/target"
+ln -s target "${OUT_DIR}/link"
+run -o "${OUT_DIR}/dir" example.com
+expect_rc 1
+expect_err "the output '${OUT_DIR}/dir' is not a regular file"
+run -o "${OUT_DIR}/link" example.com
+expect_rc 1
+expect_err "the output '${OUT_DIR}/link' is not a regular file"
+expect_file "${OUT_DIR}/target" 'old'
+if [ ! -L "${OUT_DIR}/link" ]; then problem 'the link was replaced'; fi
+expect_query_count 0
+expect_files 'dir link target'
+end
+
+begin '--output: a failing rename leaves no temporary file and keeps the old file'
+simple_zone
+printf '%s\n' 'old' >"${OUT_DIR}/list.txt"
+printf '#!/usr/bin/env bash\nexit 1\n' >"${WORK}/bin/mv"
+"${REAL_CHMOD}" 0755 "${WORK}/bin/mv"
+PATH="${WORK}/bin:${PATH}" run -o "${OUT_DIR}/list.txt" example.com
+expect_rc 1
+expect_err "cannot rename '${OUT_DIR}/.list.txt."
+expect_file "${OUT_DIR}/list.txt" 'old'
+expect_files 'list.txt'
+end
+
+begin '--output: a signal while the temporary file exists removes it'
+simple_zone
+printf '%s\n' 'old' >"${OUT_DIR}/list.txt"
+cat >"${WORK}/bin/chmod" <<EOF
+#!/usr/bin/env bash
+: >"${WORK}/chmod-started"
+while [ ! -e "${WORK}/chmod-release" ]; do sleep 0.05; done
+exec "${REAL_CHMOD}" "\$@"
+EOF
+"${REAL_CHMOD}" 0755 "${WORK}/bin/chmod"
+rm -f -- "${WORK}/chmod-started" "${WORK}/chmod-release"
+PATH="${WORK}/bin:${PATH}" "${TOOL}" -o "${OUT_DIR}/list.txt" example.com >"${WORK}/stdout" 2>"${WORK}/stderr" &
+pid="$!"
+for ((n = 0; n < 200; n++)); do
+  if [ -e "${WORK}/chmod-started" ]; then break; fi
+  sleep 0.05
+done
+during=("${OUT_DIR}"/*)
+kill -TERM "${pid}"
+: >"${WORK}/chmod-release"
+wait "${pid}"
+rc="$?"
+expect_rc 143
+if [ "${#during[@]}" -ne 2 ]; then problem "no temporary file while chmod ran: ${during[*]##*/}"; fi
+expect_file "${OUT_DIR}/list.txt" 'old'
+expect_files 'list.txt'
+end
+
+begin '--output: no temporary file remains after success, unchanged list and failure'
+simple_zone
+run -o "${OUT_DIR}/list.txt" example.com
+expect_files 'list.txt'
+run -o "${OUT_DIR}/list.txt" example.com
+expect_files 'list.txt'
+run -o "${OUT_DIR}/list.txt" example.net
+expect_rc 1
+expect_files 'list.txt'
+end

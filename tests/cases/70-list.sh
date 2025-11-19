@@ -1,0 +1,111 @@
+# Tests: deduplication, sorting, address families and domain input.
+#
+# Sourced by tests/run.sh, which provides the helper functions and the
+# variables rc, out, err, ret, TOOL, WORK, OUT_DIR, REAL_CHMOD and FAKE_DIG_*.
+#
+# SPDX-FileCopyrightText: foundata GmbH <https://foundata.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# shellcheck shell=bash
+# shellcheck disable=SC2154 # the variables named above are set by tests/run.sh
+
+begin 'sort: numeric by address, then by prefix length, IPv4 before IPv6'
+record 'v=spf1 ip6:2c0f:f000::1 ip4:100.0.0.1 ip6:2a0f:5000::/48 ip4:9.9.9.9 ip4:80.1.2.0/24 ip6:2001:67c::/32 ip4:80.1.2.0/23 ip6:2a0f:5000::/32 ip6:2001:67c:0:1::/64 -all'
+run example.com
+expect_rc 0
+expect_out '9.9.9.9' '80.1.2.0/23' '80.1.2.0/24' '100.0.0.1' '2001:67c::/32' '2001:67c:0:1::/64' \
+  '2a0f:5000::/32' '2a0f:5000::/48' '2c0f:f000::1'
+end
+
+begin 'dedupe: networks listed by several domains appear once'
+zone <<'EOF'
+example.com TXT "v=spf1 ip4:45.67.89.0/24 ip6:2a0f:1234::/32 -all"
+example.net TXT "v=spf1 ip4:45.67.89.1/24 ip6:2A0F:1234:0::/32 ip4:81.2.69.144 -all"
+example.org TXT "v=spf1 ip4:81.2.69.144/32 -all"
+EOF
+run example.com example.net example.org
+expect_rc 0
+expect_out '45.67.89.0/24' '81.2.69.144' '2a0f:1234::/32'
+end
+
+begin '-4 prints IPv4 networks only'
+simple_zone
+run -4 example.com
+expect_rc 0
+expect_out '45.67.89.0/24'
+run --ipv4-only example.com
+expect_out '45.67.89.0/24'
+end
+
+begin '-6 prints IPv6 networks only'
+simple_zone
+run -6 example.com
+expect_rc 0
+expect_out '2a0f:1234:5678::/48'
+run --ipv6-only example.com
+expect_out '2a0f:1234:5678::/48'
+end
+
+begin '--cidr prints a prefix length for single addresses'
+record 'v=spf1 ip4:45.67.89.4 ip4:45.67.88.0/24 ip6:2a0f:1234::25 -all'
+run --cidr example.com
+expect_rc 0
+expect_out '45.67.88.0/24' '45.67.89.4/32' '2a0f:1234::25/128'
+end
+
+begin '--min-entries counts the final list after the family filter'
+record 'v=spf1 ip4:45.67.89.4 -all'
+run -6 example.com
+expect_rc 1
+expect_out
+expect_err 'the list has 0 entries, fewer than --min-entries 1; nothing written'
+run --min-entries 2 example.com
+expect_rc 1
+run --min-entries 1 example.com
+expect_rc 0
+end
+
+################################################################################
+# Domains
+################################################################################
+
+begin '--domains-file: comments, blank lines, spaces, CRLF, case and duplicates'
+zone <<'EOF'
+example.com TXT "v=spf1 ip4:45.67.89.1 -all"
+example.net TXT "v=spf1 ip4:45.67.89.2 -all"
+example.org TXT "v=spf1 ip4:45.67.89.3 -all"
+EOF
+printf '# partner domains\n\nexample.com\n  EXAMPLE.NET.  # second\n\t\nexample.org\r\nexample.com\n# end' \
+  >"${OUT_DIR}/domains"
+run -f "${OUT_DIR}/domains" example.net
+expect_rc 0
+expect_out '45.67.89.1' '45.67.89.2' '45.67.89.3'
+expect_query_count 3
+end
+
+begin '--domains-file: - reads standard input, files can be repeated'
+zone <<'EOF'
+example.com TXT "v=spf1 ip4:45.67.89.1 -all"
+example.net TXT "v=spf1 ip4:45.67.89.2 -all"
+example.org TXT "v=spf1 ip4:45.67.89.3 -all"
+EOF
+printf 'example.org\n' >"${OUT_DIR}/more"
+run -f - --domains-file="${OUT_DIR}/more" <<<$'example.com\nexample.net'
+expect_rc 0
+expect_out '45.67.89.1' '45.67.89.2' '45.67.89.3'
+end
+
+begin '--domains-file: an invalid line is a usage error that names it'
+printf 'example.com\nexa mple.com\n' >"${OUT_DIR}/domains"
+run -f "${OUT_DIR}/domains"
+expect_rc 2
+expect_err "invalid domain 'exa mple.com'"
+expect_query_count 0
+end
+
+begin '--domains-file: only comments and no arguments is a usage error'
+printf '# nothing\n\n' >"${OUT_DIR}/domains"
+run -f "${OUT_DIR}/domains"
+expect_rc 2
+expect_err 'no domain given'
+end
