@@ -7,7 +7,9 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 Notable, user-facing changes to this project are documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and the project adheres to
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
 ## [Unreleased]
@@ -15,9 +17,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - `--domains-file` reads domains from a file or standard input.
-- `--output` writes the list to a file atomically; `--mode` sets the mode of a new file.
+- `--output` writes the list to a file atomically; `--mode` sets the mode of a
+  new file.
 - `--cidr` prints a prefix length for single addresses too.
-- Warnings when a policy exceeds the RFC 7208 processing limits; `--strict` turns them into failures.
+- Warnings when a policy exceeds the RFC 7208 processing limits; `--strict`
+  turns them into failures.
 - `--keep-going` skips domains whose policy fails and then exits with status 3.
 - A warning when the list may be broader than the policy.
 - `--resolver`, `--timeout` and `--tries` for the DNS queries.
@@ -27,14 +31,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- Networks are validated and normalized, single addresses are printed without a prefix length, and IPv4 networks come before IPv6 networks.
-- `+all`, networks shorter than `--min-prefix4` or `--min-prefix6` and lists with fewer than `--min-entries` entries fail the run.
-- Networks outside global unicast space are dropped unless `--allow-non-global` is given.
+- Networks are validated and normalized, single addresses are printed without a
+  prefix length, and IPv4 networks come before IPv6 networks.
+- `+all`, networks shorter than `--min-prefix4` or `--min-prefix6` and lists
+  with fewer than `--min-entries` entries fail the run.
+- Networks outside global unicast space are dropped unless `--allow-non-global`
+  is given.
 - SIGHUP, SIGINT and SIGTERM end the run with exit status 129, 130 or 143.
 
 ### Fixed
 
-- A DNS timeout or `SERVFAIL` no longer shrinks the list: the run writes nothing and exits with status 4.
+- A DNS timeout or `SERVFAIL` no longer shrinks the list: the run writes nothing
+  and exits with status 4.
 
 
 ## [1.0.0] - 2021-09-30
