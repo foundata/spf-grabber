@@ -19,6 +19,9 @@ authorize, as a validated list for firewall aliases and allowlists.
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Usage](#usage)
+  - [Options](#options)
+  - [Output](#output)
+- [Exit status](#exit-status)
 - [Running the tests](#tests)
 - [Licensing, copyright](#licensing-copyright)
   - [Trademarks](#trademarks)
@@ -139,47 +142,99 @@ spf-grabber [OPTION]... [DOMAIN]...
 
 Give the domains as arguments, in files, or both. At least one domain is
 required. Domains are lower-cased, one trailing dot is removed and duplicates
-are evaluated once. A domain must be an ASCII host name; pass internationalized
-names in A-label form (`xn--`). `spf-grabber --help` lists all options.
+are evaluated once. A domain must be an ASCII host name: labels of letters,
+digits, hyphen and underscore, 1 to 63 characters each and 253 in total. Pass
+internationalized names in A-label form (`xn--`).
 
-`--domains-file FILE` reads more domains from a file, one per line. Blank lines
-and text after `#` are ignored, and `-` reads standard input.
 
-`--output FILE` writes the list to a file instead of standard output. The list
-goes to a temporary file in the directory of FILE, which is then renamed over
-FILE, so a reader sees the old or the new list, never a partial one. An
-unchanged list leaves the file untouched. `--mode` sets the permission bits of a
-new file. A firewall such as pfSense or OPNsense can load such a file from a web
-server into a URL table alias:
+### Options<a id="options"></a>
 
-```sh
-spf-grabber --output /var/www/spf/allowlist.txt example.com example.net
+Long options accept `--name VALUE` and `--name=VALUE`, and `--` ends the
+options.
+
+```text
+  -f, --domains-file FILE   Read more domains from FILE, one per line; blank
+                            lines and text after '#' are ignored; '-' reads
+                            standard input. May be given more than once.
+  -o, --output FILE         Write the list to FILE instead of standard output,
+                            atomically; an unchanged list leaves FILE as it is.
+      --mode MODE           Octal permission bits for a newly created output
+                            file (default 0644). An existing file keeps its
+                            mode unless --mode is given.
+  -4, --ipv4-only           Print IPv4 networks only.
+  -6, --ipv6-only           Print IPv6 networks only.
+      --cidr                Always print a prefix length, also for single
+                            addresses (/32, /128). Default: single addresses
+                            are printed bare.
+      --collapse            Drop networks that another listed network of the
+                            same family covers completely.
+      --allow-non-global    Keep networks outside global unicast space.
+      --min-prefix4 BITS    Refuse IPv4 networks shorter than /BITS (default 8).
+      --min-prefix6 BITS    Refuse IPv6 networks shorter than /BITS (default 16).
+      --min-entries N       Fail when the final list has fewer than N entries
+                            (default 1; 0 allows an empty list).
+  -k, --keep-going          Skip domains whose policy fails permanently
+                            instead of failing the whole run.
+      --strict              Treat RFC 7208 processing-limit violations as
+                            permanent failures instead of warnings.
+  -r, --resolver ADDRESS    Query this DNS server instead of the system
+                            resolver.
+      --timeout SECONDS     Per-query timeout (default 5).
+      --tries N             Attempts per query (default 3).
+  -q, --quiet               Suppress warnings.
+  -v, --verbose             Trace lookups and the origin of every network on
+                            standard error.
+  -h, --help                Show help and exit.
+  -V, --version             Show the version and exit.
 ```
 
-The list holds IPv4 before IPv6 networks, each family sorted numerically, with
-IPv6 networks printed per RFC 5952. Single addresses are printed without a
-prefix length unless `--cidr` is given. `-4` and `-6` print one address family
-only. `--collapse` drops networks that another listed network covers completely.
+`-4` and `-6` filter the output only. Both families are evaluated in either
+case, so a temporary DNS failure or a too short IPv6 network fails a run with
+`-4` as well. A network shorter than `--min-prefix4` or `--min-prefix6` fails
+the domain that published it. `--resolver` takes an IP address or a host name.
+`SPF_GRABBER_DIG` sets the `dig` executable, by default `dig` from `PATH`.
 
-`all` and `+all` fail the domain, because such a policy authorizes every
-address. A network shorter than `--min-prefix4` (default 8) or `--min-prefix6`
-(default 16) fails it as well, and a list with fewer than `--min-entries`
-entries (default 1) is not written. Networks outside global unicast space, such
-as `10.0.0.0/8` or `fe80::/10`, are dropped with a warning unless
-`--allow-non-global` is given.
 
-RFC 7208 section 4.6.4 limits a policy to 10 terms that cause DNS lookups and to
-2 void lookups. A violation is a warning by default and fails the domain with
-`--strict`. `--keep-going` skips domains whose policy fails permanently instead
-of failing the whole run.
+### Output<a id="output"></a>
 
-`--resolver` queries the given DNS server instead of the system resolver;
-`--timeout` and `--tries` set the time and the attempts per query.
+Standard output carries the list and nothing else: one network per line, IPv4
+before IPv6, each family sorted numerically by address and then by prefix
+length, with a final newline. IPv6 networks are printed per RFC 5952. Every
+network is reduced to its network address; `--verbose` reports where host bits
+were cleared. Networks outside global unicast space are dropped with a warning,
+unless `--allow-non-global` is given: for IPv4 `0.0.0.0/8`, `10.0.0.0/8`,
+`100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`,
+`192.0.0.0/24`, `192.0.2.0/24`, `192.168.0.0/16`, `198.18.0.0/15`,
+`198.51.100.0/24`, `203.0.113.0/24` and `224.0.0.0/3`, for IPv6 everything
+outside `2000::/3` and `2001:db8::/32`. A network counts as non-global when it
+lies inside such a range or contains one.
 
-The exit status is 0 on success, 1 when a domain's policy failed permanently or
-the result violates a guard, 2 for a usage error, 3 when `--keep-going` skipped
-at least one domain and 4 when a DNS query failed temporarily. `SIGHUP`,
-`SIGINT` and `SIGTERM` end a run with 129, 130 and 143; nothing is written.
+Diagnostics go to standard error as lines that start with `spf-grabber: error:`,
+`spf-grabber: warning:` and, with `--verbose`, `spf-grabber: info:`. Error
+messages name the domain given on the command line and the chain of includes and
+redirects that led to the failing record, for example
+`example.com > include:_spf.example.net`.
+
+With `--output`, `spf-grabber` evaluates every domain first and checks the
+guards. It then writes the list to a temporary file in the directory of FILE,
+named `.FILE.` followed by random characters, sets its mode and renames it over
+FILE. A reader sees the old or the new list, never a partial one. When the list
+equals the content of FILE, the file stays untouched and keeps its modification
+time; only `--mode` is applied to it. The temporary file is removed on every
+exit path, including signals. A missing or unwritable directory, or a FILE that
+exists and is not a regular file, such as a symbolic link, is an error before
+any DNS query.
+
+
+## Exit status<a id="exit-status"></a>
+
+| Status | Meaning |
+| ------ | ------- |
+| 0      | Success. The list was printed or written, or FILE already held it. |
+| 1      | A domain's policy failed permanently, or the result violates a guard such as `--min-entries`. Nothing was written. Problems with the output directory or a missing `dig` also end with 1. |
+| 2      | Usage error. Nothing was queried or written. |
+| 3      | `--keep-going` skipped at least one domain. The list of the other domains was written. |
+| 4      | A DNS query failed temporarily: timeout, no reply, `SERVFAIL`, `REFUSED` or another response code. Nothing was written, also with `--keep-going`, so that an outage never shrinks a published list. |
 
 
 ## Running the tests<a id="tests"></a>
