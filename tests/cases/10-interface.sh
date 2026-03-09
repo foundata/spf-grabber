@@ -14,7 +14,7 @@ for opt in --help -h; do
   run "${opt}"
   expect_rc 0
   for word in 'Usage: spf-grabber [OPTION]... [DOMAIN]...' --domains-file --output --mode --ipv4-only \
-    --ipv6-only --cidr --allow-non-global --min-prefix4 --min-prefix6 --min-entries \
+    --ipv6-only --cidr --collapse --allow-non-global --min-prefix4 --min-prefix6 --min-entries \
     --keep-going --strict --resolver --timeout --tries --quiet --verbose --help --version SPF_GRABBER_DIG; do
     case "${out}" in *"${word}"*) ;; *) problem "help lacks ${word}" ;; esac
   done

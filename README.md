@@ -96,7 +96,7 @@ spf-grabber --output /var/www/spf/allowlist.txt example.com example.net
 The list holds IPv4 before IPv6 networks, each family sorted numerically, with
 IPv6 networks printed per RFC 5952. Single addresses are printed without a
 prefix length unless `--cidr` is given. `-4` and `-6` print one address family
-only.
+only. `--collapse` drops networks that another listed network covers completely.
 
 `all` and `+all` fail the domain, because such a policy authorizes every
 address. A network shorter than `--min-prefix4` (default 8) or `--min-prefix6`

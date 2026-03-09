@@ -36,7 +36,7 @@ readonly -a NON_GLOBAL4=('0.0.0.0/8' '10.0.0.0/8' '100.64.0.0/10' '127.0.0.0/8'
 
 # Options
 opt_output='' opt_mode='' opt_family='' opt_ipv4=0 opt_ipv6=0 opt_cidr=0
-opt_non_global=0 opt_min4=8 opt_min6=16 opt_min_entries=1
+opt_collapse=0 opt_non_global=0 opt_min4=8 opt_min6=16 opt_min_entries=1
 opt_keep_going=0 opt_strict=0 opt_resolver='' opt_timeout=5 opt_tries=3
 opt_quiet=0 opt_verbose=0
 
@@ -102,6 +102,8 @@ deduplicated and sorted, IPv4 before IPv6.
       --cidr                Always print a prefix length, also for single
                             addresses (/32, /128). Default: single addresses
                             are printed bare.
+      --collapse            Drop networks that another listed network of the
+                            same family covers completely.
       --allow-non-global    Keep networks outside global unicast space.
       --min-prefix4 BITS    Refuse IPv4 networks shorter than /BITS (default 8).
       --min-prefix6 BITS    Refuse IPv6 networks shorter than /BITS (default 16).
@@ -298,6 +300,20 @@ net_parse() {
     net_text="${ret}/${len}"
   fi
   net_len="${len}"
+}
+
+###
+# Check whether a network covers another one of the same family completely.
+# Arguments:
+#   $1 - Sort key of the covering candidate.
+#   $2 - Sort key of the other network.
+net_covers() {
+  local a="${1:1}" b="${2:1}" len n r
+  len=$((10#${a#*/}))
+  [ "${len}" -le "$((10#${b#*/}))" ] || return 1
+  n=$((len / 4)) r=$((len % 4))
+  [ "${a:0:n}" = "${b:0:n}" ] || return 1
+  [ "${r}" -eq 0 ] || [ "$((16#${a:n:1} >> (4 - r)))" -eq "$((16#${b:n:1} >> (4 - r)))" ]
 }
 
 ###
@@ -727,18 +743,24 @@ eval_user_domain() {
 }
 
 ###
-# Sort the collected networks, filter them by family and format them.
+# Sort the collected networks, drop covered ones with --collapse, filter them
+# by family and format them.
 # Globals:
-#   all_nets, opt_family, opt_cidr - Read.
+#   all_nets, opt_collapse, opt_family, opt_cidr - Read.
 #   result - Set to the output lines.
 build_list() {
-  local sorted key text
+  local sorted key text last=''
   result=()
   [ "${#all_nets[@]}" -gt 0 ] || return 0
   sorted="$(printf '%s\n' "${!all_nets[@]}" | sort)" || fail 'sort failed' || return
   while IFS= read -r key; do
     text="${all_nets[${key}]}"
     if [ -n "${opt_family}" ] && [ "${key:0:1}" != "${opt_family}" ]; then continue; fi
+    if [ "${opt_collapse}" -eq 1 ] && [ "${last:0:1}" = "${key:0:1}" ] && net_covers "${last}" "${key}"; then
+      info "collapse: ${text} is covered by ${all_nets[${last}]}"
+      continue
+    fi
+    last="${key}"
     if [ "${opt_cidr}" -eq 0 ]; then
       case "${key}" in 4*/032 | 6*/128) text="${text%/*}" ;; *) ;; esac
     fi
@@ -885,6 +907,7 @@ parse_args() {
       -4 | --ipv4-only) opt_ipv4=1 opt_family=4 ;;
       -6 | --ipv6-only) opt_ipv6=1 opt_family=6 ;;
       --cidr) opt_cidr=1 ;;
+      --collapse) opt_collapse=1 ;;
       --allow-non-global) opt_non_global=1 ;;
       --min-prefix4) opt_number "${name}" "${value}" 0 32 && opt_min4="${value}" ;;
       --min-prefix6) opt_number "${name}" "${value}" 0 128 && opt_min6="${value}" ;;

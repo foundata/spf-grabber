@@ -1,4 +1,4 @@
-# Tests: deduplication, sorting, address families and domain input.
+# Tests: deduplication, sorting, collapse, address families and domain input.
 #
 # Sourced by tests/run.sh, which provides the helper functions and the
 # variables rc, out, err, ret, TOOL, WORK, OUT_DIR, REAL_CHMOD and FAKE_DIG_*.
@@ -26,6 +26,23 @@ EOF
 run example.com example.net example.org
 expect_rc 0
 expect_out '45.67.89.0/24' '81.2.69.144' '2a0f:1234::/32'
+end
+
+begin 'collapse: covered networks of the same family are dropped'
+record 'v=spf1 ip4:45.67.0.0/16 ip4:45.67.89.0/24 ip4:45.67.89.4 ip4:45.68.0.0/16 ip6:2a0f:1234::/32 ip6:2a0f:1234:5678::/48 ip6:2a0f:1235::1 -all'
+run --collapse -v example.com
+expect_rc 0
+expect_out '45.67.0.0/16' '45.68.0.0/16' '2a0f:1234::/32' '2a0f:1235::1'
+expect_err 'collapse: 45.67.89.0/24 is covered by 45.67.0.0/16'
+run example.com
+expect_out '45.67.0.0/16' '45.67.89.0/24' '45.67.89.4' '45.68.0.0/16' '2a0f:1234::/32' '2a0f:1234:5678::/48' '2a0f:1235::1'
+end
+
+begin 'collapse: prefix lengths that are not a multiple of 4'
+record 'v=spf1 ip4:45.64.0.0/10 ip4:45.127.255.255 ip4:45.128.0.1 ip6:2a0f:1230::/29 ip6:2a0f:1237:ffff::1 ip6:2a0f:1238::1 -all'
+run --collapse example.com
+expect_rc 0
+expect_out '45.64.0.0/10' '45.128.0.1' '2a0f:1230::/29' '2a0f:1238::1'
 end
 
 begin '-4 prints IPv4 networks only'

@@ -28,6 +28,7 @@ and the project adheres to
 - `-4` and `-6` print one address family only.
 - Expansion of the `%{d}` macro in domain names.
 - `SPF_GRABBER_DIG` names the `dig` executable to run.
+- `--collapse` drops networks that another listed network covers.
 
 ### Changed
 
