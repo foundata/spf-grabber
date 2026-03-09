@@ -12,6 +12,10 @@ authorize, as a validated list for firewall aliases and allowlists.
 ## Table of contents<a id="table-of-contents"></a>
 
 - [Overview](#overview)
+- [How spf-grabber reads SPF policies](#how-it-reads-spf)
+  - [Terms](#terms)
+  - [Limits](#limits)
+  - [What cannot be listed](#not-listable)
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Usage](#usage)
@@ -32,17 +36,76 @@ example a URL table alias in pfSense or OPNsense, and the allowlists of mail
 software.
 
 The tool is a single Bash script. It follows `include` and `redirect`, resolves
-`a` and `mx` to addresses and joins TXT records that DNS splits into several
-strings. It checks every address and prefix length and clears host bits.
-Mechanisms with the qualifier `-`, `~` or `?` are skipped, and `exists` and
-`ptr` add nothing, because their result depends on the sender of a particular
-connection. The macro `%{d}` is expanded; a name that holds another macro adds
-nothing. When a skipped mechanism comes before one that adds networks,
-`spf-grabber` warns that the list may be broader than the policy.
+`a` and `mx` to addresses, joins TXT records that DNS splits into several
+strings, checks every address and prefix length, and clears host bits. Only a
+complete list is written: a permanent failure of a policy, a guard violation or
+a temporary DNS failure leaves the existing output file as it is and ends with a
+non-zero exit status.
 
-Only a complete list is written: a permanent failure of a policy, a guard
-violation or a temporary DNS failure leaves the existing output file as it is
-and ends with a non-zero exit status.
+
+## How spf-grabber reads SPF policies<a id="how-it-reads-spf"></a>
+
+For each domain, `spf-grabber` queries the TXT records, joins the
+character-strings of each record and selects the record that starts with
+`v=spf1`. A domain without such a record, or with more than one, fails. The same
+applies to every domain reached through `include` or `redirect`. It then
+collects every network for which an SPF check could answer `pass`.
+
+
+### Terms<a id="terms"></a>
+
+Mechanisms with the qualifier `+` or without a qualifier add networks. A
+mechanism with `-`, `~` or `?` is skipped without a DNS query. Such an exclusion
+cannot be expressed in a flat list, so when it comes before a mechanism that
+adds networks, `spf-grabber` warns once per domain that the list may be broader
+than the policy.
+
+|                    Term                    | What spf-grabber does |
+| ------------------------------------------ | --------------------- |
+| `ip4:ADDR[/LEN]`, `ip6:ADDR[/LEN]`         | Checks the network and adds it. |
+| `a[:NAME][/LEN4][//LEN6]`                  | Looks up the A and AAAA records of NAME, by default of the domain whose record is read, and adds each address with the given prefix lengths. |
+| `mx[:NAME][/LEN4][//LEN6]`                 | Looks up the MX records of NAME, then the A and AAAA records of every mail exchanger, and adds them as for `a`. A null MX (`0 .`) adds nothing. |
+| `include:NAME`                             | Reads the policy of NAME and adds its networks. |
+| `redirect=NAME`                            | Reads the policy of NAME in place of the current one, after all mechanisms, when the record has no `all`. |
+| `-all`, `~all`, `?all`                     | Ends the record. Later terms and `redirect` are not read. |
+| `all`, `+all`                              | Fails the domain: the policy authorizes every address. |
+| `exists:NAME`, `ptr[:NAME]`                | Warns and adds nothing. |
+| `exp=...` and other `name=value` modifiers | Ignored.              |
+| Anything else                              | Fails the domain with a syntax error that quotes the term. |
+
+The macros `%{d}` (the domain whose record is read), `%%`, `%_` and `%-` are
+expanded. A name that holds any other macro, such as `%{i}` or `%{s}`, depends
+on a concrete sender: `spf-grabber` warns and adds nothing for that term. A name
+that does not expand to a valid host name, an invalid address or prefix length,
+or an empty name after a colon is a syntax error. Every term of a record is
+checked before the first one is evaluated, so a syntax error after `-all` also
+fails the domain.
+
+
+### Limits<a id="limits"></a>
+
+RFC 7208 section 4.6.4 limits a policy to 10 terms that cause DNS lookups
+(`include`, `a`, `mx`, `ptr`, `exists` and `redirect`), to 2 void lookups (an
+answer with NXDOMAIN or without a record of the requested type), and to 10 MX
+names per `mx`. `spf-grabber` counts them per domain given on the command line,
+across all includes and redirects. A term counts even when it is skipped for its
+qualifier or for a macro. A domain that is included twice is evaluated once and
+counted twice. Void lookups of `a` count separately for IPv4 and IPv6, because
+an SPF check queries only the family of the connecting address.
+
+A violation is a warning by default, because SPF checkers differ and mail from
+such senders often still arrives. With `--strict` it fails the domain.
+Independent of `--strict`, more than 100 lookups for one domain, a recursion
+deeper than 20 levels and an include or redirect loop always fail the domain.
+
+
+### What cannot be listed<a id="not-listable"></a>
+
+The result of `exists`, of `ptr` and of a macro such as `%{i}` depends on the
+address or the sender of a particular connection. No finite list can represent
+them, so their senders are missing from the list. Exclusions with `-`, `~` or
+`?` cannot be represented either; the list then holds addresses that the policy
+rejects.
 
 
 ## Requirements<a id="requirements"></a>

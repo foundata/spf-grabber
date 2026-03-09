@@ -39,6 +39,7 @@ and the project adheres to
 - Networks outside global unicast space are dropped unless `--allow-non-global`
   is given.
 - SIGHUP, SIGINT and SIGTERM end the run with exit status 129, 130 or 143.
+- Improved documentation.
 
 ### Fixed
 
