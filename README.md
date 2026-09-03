@@ -22,6 +22,11 @@ authorize, as a validated list for firewall aliases and allowlists.
   - [Options](#options)
   - [Output](#output)
 - [Exit status](#exit-status)
+- [Examples](#examples)
+  - [A list on standard output](#example-stdout)
+  - [A file for a firewall URL-table alias](#example-firewall)
+  - [Daily refresh with systemd](#example-systemd)
+  - [Domains from a file](#example-domains-file)
 - [Running the tests](#tests)
 - [Licensing, copyright](#licensing-copyright)
   - [Trademarks](#trademarks)
@@ -235,6 +240,119 @@ any DNS query.
 | 2      | Usage error. Nothing was queried or written. |
 | 3      | `--keep-going` skipped at least one domain. The list of the other domains was written. |
 | 4      | A DNS query failed temporarily: timeout, no reply, `SERVFAIL`, `REFUSED` or another response code. Nothing was written, also with `--keep-going`, so that an outage never shrinks a published list. |
+
+
+## Examples<a id="examples"></a>
+
+The examples use reserved example domains. Replace them with the domains that
+send mail to you.
+
+
+### A list on standard output<a id="example-stdout"></a>
+
+```sh
+spf-grabber example.com example.net
+```
+
+The output has this form:
+
+```text
+45.67.89.0/24
+81.2.69.144
+2a0f:1234:5678::/48
+```
+
+
+### A file for a firewall URL-table alias<a id="example-firewall"></a>
+
+A firewall such as pfSense or OPNsense can load a list of networks from a URL
+into an alias. Write the list into a directory that a web server publishes, and
+let the firewall fetch it from there:
+
+```sh
+spf-grabber --quiet --resolver 127.0.0.1 \
+  --output /var/www/spf/allowlist.txt \
+  example.com example.net
+```
+
+The file changes only when the list changes, and it is replaced in one step. A
+failed run keeps the previous list and ends with a non-zero exit status. Add
+`--cidr` if the consumer expects a prefix length on every line, and `--collapse`
+to shorten the list.
+
+
+### Daily refresh with systemd<a id="example-systemd"></a>
+
+This service and timer pair refreshes the file once a day as an unprivileged
+user. Create the user `spf-grabber` and give it write access to `/var/www/spf`
+first.
+
+`/etc/systemd/system/spf-grabber.service`:
+
+```ini
+[Unit]
+Description=Refresh the SPF allowlist
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=spf-grabber
+ExecStart=/usr/local/bin/spf-grabber --quiet --resolver 127.0.0.1 --domains-file /etc/spf-grabber/domains.txt --output /var/www/spf/allowlist.txt
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/www/spf
+```
+
+`/etc/systemd/system/spf-grabber.timer`:
+
+```ini
+[Unit]
+Description=Refresh the SPF allowlist daily
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+Enable the timer and run the service once to check it:
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now spf-grabber.timer
+sudo systemctl start spf-grabber.service
+```
+
+Every exit status other than 0 marks the service as failed, so monitoring of
+failed units also reports a policy that broke or a DNS outage. If you add
+`--keep-going` and want skipped domains not to mark the unit as failed, add
+`SuccessExitStatus=3` to the service.
+
+
+### Domains from a file<a id="example-domains-file"></a>
+
+A domains file holds one domain per line. Blank lines and text after `#` are
+ignored:
+
+```text
+# Partners that send mail to us
+example.com
+example.net   # through their own mail servers
+example.org
+```
+
+Read it with `--domains-file`, or read domains from standard input with `-`:
+
+```sh
+spf-grabber --domains-file /etc/spf-grabber/domains.txt
+printf '%s\n' example.com example.org | spf-grabber --domains-file -
+```
 
 
 ## Running the tests<a id="tests"></a>
