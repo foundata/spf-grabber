@@ -27,6 +27,8 @@ authorize, as a validated list for firewall aliases and allowlists.
   - [A file for a firewall URL-table alias](#example-firewall)
   - [Daily refresh with systemd](#example-systemd)
   - [Domains from a file](#example-domains-file)
+- [Security notes](#security-notes)
+- [Limitations](#limitations)
 - [Running the tests](#tests)
 - [Licensing, copyright](#licensing-copyright)
   - [Trademarks](#trademarks)
@@ -119,11 +121,12 @@ rejects.
 ## Requirements<a id="requirements"></a>
 
 - Bash 4.4 or newer. The script checks the version when it starts.
-- `dig` from BIND 9. The environment variable `SPF_GRABBER_DIG` names another
-  executable.
+- `dig` from BIND 9, tested with 9.18 and 9.20. The environment variable
+  `SPF_GRABBER_DIG` names another executable.
 - GNU coreutils: `sort`, `mktemp`, `mv`, `chmod`, `rm` and `cat`. `--output`
   uses `mv -T` and `chmod --reference`, which are GNU options.
-- A DNS resolver.
+- A DNS resolver, preferably one that validates DNSSEC (see
+  [Security notes](#security-notes)).
 
 
 ## Installation<a id="installation"></a>
@@ -353,6 +356,47 @@ Read it with `--domains-file`, or read domains from standard input with `-`:
 spf-grabber --domains-file /etc/spf-grabber/domains.txt
 printf '%s\n' example.com example.org | spf-grabber --domains-file -
 ```
+
+
+## Security notes<a id="security-notes"></a>
+
+- The list is only as trustworthy as the DNS answers it is built from.
+  `spf-grabber` does not validate DNSSEC itself. Point `--resolver` to a
+  resolver that validates DNSSEC, for example one on the same host, so that
+  forged answers fail instead of adding networks.
+- SPF records are controlled by the listed domains and by every domain they
+  include. Each of them can add networks to your list at any time. List only
+  domains whose operators you trust with access to the service the list
+  protects, and check the warnings and the size of the list from time to time.
+- Networks outside global unicast space are dropped because a partner's record
+  that lists `10.0.0.0/8`, `127.0.0.0/8` or `fe80::/10`, by mistake or on
+  purpose, would otherwise open your own internal networks.
+- `all` and `+all` are refused because they authorize every address. As a list,
+  such a policy would allow everyone. `--min-prefix4` and `--min-prefix6` refuse
+  very large networks for the same reason.
+- A replacement output file belongs to the user who runs `spf-grabber`; the mode
+  of an existing file is kept, its owner, group, ACLs and extended attributes
+  are not.
+
+
+## Limitations<a id="limitations"></a>
+
+- Exclusions with `-`, `~` and `?` cannot be represented, so the list may hold
+  addresses that the policy rejects. `spf-grabber` warns when this can happen.
+- Senders that a policy authorizes through `exists`, `ptr` or a macro that needs
+  a concrete sender are missing from the list.
+- The list reflects the DNS at the time of the run. Run it regularly, because
+  the addresses behind `a`, `mx` and `include` change.
+- The list reflects the DNS view of the resolver. A resolver that serves an
+  internal version of a listed domain (split-horizon DNS) may hold no SPF record
+  for it, and the domain then fails. Use `--resolver` to query a resolver with
+  the public view, or leave that domain out.
+- The void lookup limit is approximated for both address families, since a real
+  SPF check queries only one.
+- `--output` needs GNU coreutils and refuses a symbolic link as FILE.
+- The parser of the `dig` output is tested with BIND 9.18 and 9.20.
+- Only ASCII domain names are accepted; pass internationalized names in A-label
+  form.
 
 
 ## Running the tests<a id="tests"></a>
