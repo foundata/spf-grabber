@@ -8,7 +8,9 @@
 #
 # answers from a zone fixture in the output format of BIND 9.18 dig for that
 # invocation, and logs every query. Any other invocation is a usage error with
-# exit status 1.
+# exit status 1. fixtures/dig-txt-multistring.out is a sample of that format,
+# captured on 2026-11-23 with DiG 9.18.51 for the public multi-string TXT
+# record of a large mail provider.
 #
 # Environment:
 #   FAKE_DIG_ZONE - Zone fixture, one record per line: NAME TYPE DATA. Blank
@@ -16,6 +18,7 @@
 #                   record data as dig prints it, for example TXT as quoted
 #                   character-strings. Special DATA values:
 #                     !TIMEOUT    no reply: dig's error lines, exit status 9
+#                     !RAW FILE   print FILE from fixtures/ verbatim
 #                     !RCODE      that response code (NXDOMAIN, SERVFAIL,
 #                                 REFUSED, FORMERR, ...) without an answer
 #                   TYPE '*' applies a special value to every type. A name
@@ -33,6 +36,7 @@
 set -u
 export LC_ALL='C'
 
+readonly FIXTURES="${BASH_SOURCE[0]%/*}/fixtures"
 readonly ZONE="${FAKE_DIG_ZONE:?FAKE_DIG_ZONE is not set}"
 
 ###
@@ -106,6 +110,10 @@ main() {
       printf ';; communications error to %s#53: timed out\n' "${server:-127.0.0.53}"
       printf ';; no servers could be reached\n'
       exit 9
+      ;;
+    '!RAW '*)
+      cat -- "${FIXTURES}/${found[0]#!RAW }"
+      exit
       ;;
     '!'*) status="${found[0]#!}" found=() ;;
     *) if [ "${exists}" -eq 0 ]; then status='NXDOMAIN'; fi ;;

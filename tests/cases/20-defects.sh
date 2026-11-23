@@ -28,6 +28,17 @@ expect_rc 0
 expect_out '45.67.89.4'
 end
 
+begin 'defect 1: the captured multi-string record of real dig output'
+zone <<'EOF'
+captured.example.com TXT !RAW dig-txt-multistring.out
+EOF
+run captured.example.com
+expect_rc 0
+expect_out 20.51.6.32/30 20.59.80.4/30 20.69.8.108/30 20.83.222.104/30 20.88.157.184/30 \
+  20.97.34.220/30 20.98.148.156/30 20.98.194.68/30 20.105.209.76/30 20.107.239.64/30 \
+  20.118.139.208/30 20.141.10.196 52.235.253.128
+end
+
 for fragment in 'ip4:141.1' 'ip4:184' 'ip4:20' 'ip6:2a01:4f8:22'; do
   begin "defect 2: the fragment ${fragment} is a syntax error"
   record "v=spf1 ip4:45.67.89.4 ${fragment} -all"
