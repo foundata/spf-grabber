@@ -36,7 +36,7 @@ readonly -a NON_GLOBAL4=('0.0.0.0/8' '10.0.0.0/8' '100.64.0.0/10' '127.0.0.0/8'
 
 # Options
 opt_output='' opt_mode='' opt_family='' opt_ipv4=0 opt_ipv6=0 opt_cidr=0
-opt_collapse=0 opt_non_global=0 opt_min4=8 opt_min6=16 opt_min_entries=1
+opt_collapse=0 opt_non_global=0 opt_min4=8 opt_min6=16 opt_total4='' opt_total6='' opt_min_entries=1
 opt_keep_going=0 opt_strict=0 opt_resolver='' opt_timeout=5 opt_tries=3
 opt_quiet=0 opt_verbose=0
 
@@ -107,6 +107,12 @@ deduplicated and sorted, IPv4 before IPv6.
       --allow-non-global    Keep networks outside global unicast space.
       --min-prefix4 BITS    Refuse IPv4 networks shorter than /BITS (default 8).
       --min-prefix6 BITS    Refuse IPv6 networks shorter than /BITS (default 16).
+      --max-total4 BITS     Fail when the IPv4 networks together cover more
+                            addresses than one /BITS network (default 6, or
+                            two less than --min-prefix4 if that is smaller).
+      --max-total6 BITS     Fail when the IPv6 networks together cover more
+                            addresses than one /BITS network (default 14, or
+                            two less than --min-prefix6 if that is smaller).
       --min-entries N       Fail when the final list has fewer than N entries
                             (default 1; 0 allows an empty list).
   -k, --keep-going          Skip domains whose policy fails permanently
@@ -744,18 +750,33 @@ eval_user_domain() {
 
 ###
 # Sort the collected networks, drop covered ones with --collapse, filter them
-# by family and format them.
+# by family and format them. The networks of each family together must not
+# cover more addresses than one network of --max-total4 or --max-total6 bits.
+# The sum is kept in units of 2^-32 of that network, so it cannot overflow;
+# a network smaller than one unit counts as one.
 # Globals:
-#   all_nets, opt_collapse, opt_family, opt_cidr - Read.
+#   all_nets, opt_collapse, opt_family, opt_cidr, opt_total4, opt_total6 - Read.
 #   result - Set to the output lines.
 build_list() {
-  local sorted key text last=''
+  local sorted key text last='' outer='' total=0 bits len size limit=$((1 << 32))
   result=()
   [ "${#all_nets[@]}" -gt 0 ] || return 0
   sorted="$(printf '%s\n' "${!all_nets[@]}" | sort)" || fail 'sort failed' || return
   while IFS= read -r key; do
     text="${all_nets[${key}]}"
     if [ -n "${opt_family}" ] && [ "${key:0:1}" != "${opt_family}" ]; then continue; fi
+    if [ "${outer:0:1}" != "${key:0:1}" ]; then outer='' total=0; fi
+    # A network inside the last counted one adds no addresses.
+    if [ -z "${outer}" ] || ! net_covers "${outer}" "${key}"; then
+      outer="${key}" len=$((10#${key#*/})) bits="${opt_total6}"
+      if [ "${key:0:1}" = 4 ]; then bits="${opt_total4}"; fi
+      size=$((len < bits ? 0 : (len - bits > 32 ? 1 : 1 << (32 - (len - bits)))))
+      if [ "${len}" -lt "${bits}" ] || [ "${size}" -gt "$((limit - total))" ]; then
+        fail "the IPv${key:0:1} networks of the list cover more addresses than a /${bits} (--max-total${key:0:1}), reached at ${text}"
+        return
+      fi
+      total=$((total + size))
+    fi
     if [ "${opt_collapse}" -eq 1 ] && [ "${last:0:1}" = "${key:0:1}" ] && net_covers "${last}" "${key}"; then
       info "collapse: ${text} is covered by ${all_nets[${last}]}"
       continue
@@ -885,7 +906,7 @@ parse_args() {
       *) domain_args+=("${arg}") && continue ;;
     esac
     case "${name}" in
-      -[for] | --domains-file | --output | --mode | --min-prefix[46] | --min-entries | --resolver | --timeout | --tries)
+      -[for] | --domains-file | --output | --mode | --min-prefix[46] | --max-total[46] | --min-entries | --resolver | --timeout | --tries)
         if [ "${has_value}" -eq 0 ]; then
           [ "$#" -gt 0 ] || usage_error "option '${name}' requires a value"
           value="${1}"
@@ -911,6 +932,8 @@ parse_args() {
       --allow-non-global) opt_non_global=1 ;;
       --min-prefix4) opt_number "${name}" "${value}" 0 32 && opt_min4="${value}" ;;
       --min-prefix6) opt_number "${name}" "${value}" 0 128 && opt_min6="${value}" ;;
+      --max-total4) opt_number "${name}" "${value}" 0 32 && opt_total4="${value}" ;;
+      --max-total6) opt_number "${name}" "${value}" 0 128 && opt_total6="${value}" ;;
       --min-entries) opt_number "${name}" "${value}" 0 999999999 && opt_min_entries="${value}" ;;
       -k | --keep-going) opt_keep_going=1 ;;
       --strict) opt_strict=1 ;;
@@ -936,6 +959,9 @@ parse_args() {
     esac
   done
   if [ "${opt_ipv4}" -eq 1 ] && [ "${opt_ipv6}" -eq 1 ]; then usage_error 'options -4 and -6 exclude each other'; fi
+  # By default the list may cover four networks of the minimum prefix length.
+  : "${opt_total4:=$((opt_min4 > 8 ? 6 : (opt_min4 > 2 ? opt_min4 - 2 : 0)))}"
+  : "${opt_total6:=$((opt_min6 > 16 ? 14 : (opt_min6 > 2 ? opt_min6 - 2 : 0)))}"
 }
 
 ###

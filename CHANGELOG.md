@@ -40,6 +40,8 @@ and the project adheres to
   is given.
 - SIGHUP, SIGINT and SIGTERM end the run with exit status 129, 130 or 143.
 - Improved documentation.
+- Lists that cover more addresses than `--max-total4` or `--max-total6` allow
+  fail the run.
 
 ### Fixed
 

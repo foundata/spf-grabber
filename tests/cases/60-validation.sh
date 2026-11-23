@@ -227,3 +227,43 @@ run example.com
 expect_rc 1
 expect_err 'a/7 (example.com A): 44.0.0.0/7 is shorter than the minimum /8'
 end
+
+begin 'max-total: many /8 networks together fail like +all'
+record "v=spf1 $(printf 'ip4:%d.0.0.0/8 ' 1 2 3 4 5 6 7 8 9 11 12 13 14 15 16 17)-all"
+run example.com
+expect_rc 1
+expect_out
+expect_err 'the IPv4 networks of the list cover more addresses than a /6 (--max-total4), reached at 5.0.0.0/8'
+run --max-total4 4 example.com
+expect_rc 0
+end
+
+begin 'max-total: covered networks count once, the limit itself is allowed'
+record 'v=spf1 ip4:45.0.0.0/9 ip4:45.67.0.0/16 ip4:45.128.0.0/9 ip4:45.200.1.1 -all'
+run --max-total4 8 example.com
+expect_rc 0
+expect_out '45.0.0.0/9' '45.67.0.0/16' '45.128.0.0/9' '45.200.1.1'
+: >"${FAKE_DIG_ZONE}"
+record 'v=spf1 ip4:45.0.0.0/9 ip4:45.128.0.0/9 ip4:46.0.0.1 -all'
+run --max-total4 8 example.com
+expect_rc 1
+expect_err 'cover more addresses than a /8 (--max-total4), reached at 46.0.0.1/32'
+end
+
+begin 'max-total: the default follows a lower --min-prefix4'
+record 'v=spf1 ip4:16.0.0.0/7 ip4:18.0.0.0/7 ip4:20.0.0.0/7 ip4:22.0.0.0/7 ip4:24.0.0.0/7 -all'
+run --min-prefix4 7 example.com
+expect_rc 1
+expect_err 'more addresses than a /5 (--max-total4), reached at 24.0.0.0/7'
+run --min-prefix4 0 example.com
+expect_rc 0
+end
+
+begin 'max-total: IPv6 networks are limited too'
+record "v=spf1 $(printf 'ip6:2a0%d::/16 ' 0 1 2 3 4)-all"
+run example.com
+expect_rc 1
+expect_err 'the IPv6 networks of the list cover more addresses than a /14 (--max-total6), reached at 2a04::/16'
+run --max-total6 13 example.com
+expect_rc 0
+end
