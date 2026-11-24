@@ -268,3 +268,15 @@ run example.com
 expect_rc 0
 expect_out '45.67.89.0/24' '2a0f:1234::/32' '2a0f:1234::5'
 end
+
+begin 'defect 5: an answer without recursion is exit status 4, also with --keep-going'
+zone <<'EOF'
+example.com TXT !RAW dig-txt-referral.out
+example.net TXT "v=spf1 ip4:45.67.89.4 -all"
+EOF
+printf '%s\n' 'old' >"${OUT_DIR}/list.txt"
+run -k -o "${OUT_DIR}/list.txt" example.net example.com
+expect_rc 4
+expect_err 'DNS query for example.com TXT failed temporarily (NOERROR without recursion)'
+expect_file "${OUT_DIR}/list.txt" 'old'
+end

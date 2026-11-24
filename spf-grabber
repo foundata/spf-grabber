@@ -336,7 +336,7 @@ net_covers() {
 # Outputs:
 #   Exits with status 4 on a temporary failure.
 dns_query() {
-  local key="${3} ${2}" out rc line rtype rdata status=''
+  local key="${3} ${2}" out rc line rtype rdata status='' flags=''
   local -a cmd
   dns_rr=()
   if [ -n "${dns_void[${key}]+set}" ]; then
@@ -354,6 +354,7 @@ dns_query() {
   while IFS= read -r line; do
     case "${line}" in
       ';; ->>HEADER<<-'*) status="${line#*status: }" status="${status%%,*}" ;;
+      ';; flags:'*) flags="${line#;; flags:}" flags=" ${flags%%;*} " ;;
       ';'* | '') ;;
       *)
         read -r _ _ _ rtype rdata <<<"${line}"
@@ -361,8 +362,13 @@ dns_query() {
         ;;
     esac
   done <<<"${out}"
-  # dig exits with status 9 when no server replied.
-  if [ "${rc}" -ne 0 ]; then status="no reply, dig exit status ${rc}"; fi
+  # dig exits with status 9 when no server replied. A server that does not
+  # recurse answers with a referral, which is no statement about the name.
+  if [ "${rc}" -ne 0 ]; then
+    status="no reply, dig exit status ${rc}"
+  elif [ -n "${status}" ] && [ "${flags}" = "${flags/ ra /}" ]; then
+    status="${status} without recursion"
+  fi
   case "${status}" in
     NOERROR) ;;
     NXDOMAIN) dns_rr=() ;;

@@ -47,6 +47,8 @@ and the project adheres to
 
 - A DNS timeout or `SERVFAIL` no longer shrinks the list: the run writes nothing
   and exits with status 4.
+- An answer without recursion counts as a temporary DNS failure instead of an
+  empty answer.
 
 
 ## [1.0.0] - 2021-09-30
