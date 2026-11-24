@@ -996,7 +996,7 @@ main() {
   for file in "${domain_files[@]}"; do
     if [ "${file}" = '-' ]; then file='/dev/stdin'; fi
     if [ -d "${file}" ] || [ ! -r "${file}" ]; then usage_error "cannot read the domains file '${file}'"; fi
-    read_domain_lines <"${file}"
+    read_domain_lines <"${file}" || usage_error "cannot read the domains file '${file}'"
   done
   [ "${#domains[@]}" -gt 0 ] || usage_error 'no domain given'
   dig_bin="${SPF_GRABBER_DIG:-dig}"

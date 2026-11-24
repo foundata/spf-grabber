@@ -126,3 +126,14 @@ run -f "${OUT_DIR}/domains"
 expect_rc 2
 expect_err 'no domain given'
 end
+
+if command -v python3 >/dev/null 2>&1; then
+  begin '--domains-file: a file that cannot be opened is a usage error'
+  record 'v=spf1 ip4:45.67.89.4 -all'
+  python3 -I -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "${OUT_DIR}/domains"
+  run -f "${OUT_DIR}/domains" example.com
+  expect_rc 2
+  expect_err "cannot read the domains file '${OUT_DIR}/domains'"
+  expect_query_count 0
+  end
+fi
