@@ -49,6 +49,7 @@ and the project adheres to
   and exits with status 4.
 - An answer without recursion counts as a temporary DNS failure instead of an
   empty answer.
+- At most 100 MX names are resolved per domain.
 
 
 ## [1.0.0] - 2021-09-30

@@ -120,3 +120,14 @@ expect_rc 1
 expect_out
 expect_err 'include:d21.example.net: recursion deeper than 20 levels'
 end
+
+begin 'limits: more than 100 MX names in total fail even without --strict'
+{
+  printf 'example.com TXT "v=spf1 mx -all"\n'
+  for n in {1..101}; do printf 'example.com MX 10 mx%d.example.net.\n' "${n}"; done
+} | zone
+run -q example.com
+expect_rc 1
+expect_err 'example.com: more than 100 MX names'
+expect_query_count 2
+end
