@@ -160,7 +160,7 @@ for spec in 'x%%y.example.com' 'x%_y.example.com' 'x%-y.example.com'; do
 done
 
 for term in 'include:%{l}._spf.example.net' 'a:%{s}' 'mx:%{h}.example.net' 'include:%{ir}.%{v}._spf.%{d2}' \
-  'a:%{D}' 'redirect=%{o}' 'mx:%{p}' 'include:%{dr-}.example.net'; do
+  'a:%{H}' 'redirect=%{o}' 'mx:%{p}' 'include:%{lr-}.example.net'; do
   begin "macros: '${term}' needs a concrete sender, warns and adds nothing"
   record "v=spf1 ip4:45.67.89.4 ${term}"
   run example.com
@@ -189,4 +189,25 @@ run "${long}"
 expect_rc 0
 expect_out '45.67.89.4'
 expect_queries 1 "bbbb.${long}. A"
+end
+
+begin 'macros: %{d} with transformers and %{D} depend only on the current domain'
+zone <<'EOF2'
+mail.example.com TXT "v=spf1 include:_spf.%{d2} a:%{D} a:%{d2r}.example.net a:x.%{dr} -all"
+_spf.example.com TXT "v=spf1 ip4:45.67.89.0/24 -all"
+mail.example.com A 81.2.69.144
+example.mail.example.net A 81.2.69.145
+x.com.example.mail A 81.2.69.146
+EOF2
+run mail.example.com
+expect_rc 0
+expect_out '45.67.89.0/24' '81.2.69.144' '81.2.69.145' '81.2.69.146'
+expect_no_err 'concrete sender'
+end
+
+begin 'macros: %{d0} is a syntax error'
+record 'v=spf1 a:%{d0}.example.net -all'
+run example.com
+expect_rc 1
+expect_err "syntax error in term 'a:%{d0}.example.net'"
 end

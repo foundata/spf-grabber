@@ -26,7 +26,8 @@ and the project adheres to
 - A warning when the list may be broader than the policy.
 - `--resolver`, `--timeout` and `--tries` for the DNS queries.
 - `-4` and `-6` print one address family only.
-- Expansion of the `%{d}` macro in domain names.
+- Expansion of the `%{d}` macro in domain names, with transformers and
+  delimiters.
 - `SPF_GRABBER_DIG` names the `dig` executable to run.
 - `--collapse` drops networks that another listed network covers.
 

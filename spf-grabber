@@ -51,7 +51,7 @@ u_warn_lookups=0 u_warn_voids=0 u_warn_broader=0
 declare -A u_nets=() u_stack=() u_done=()
 
 # Results of helper functions
-ret='' ip6=() dns_rr=() dns_isvoid=0
+ret='' macro_out='' ip6=() dns_rr=() dns_isvoid=0
 net_key='' net_text='' net_len=0 net_cleared=0 net_nonglobal=0
 t_kind='' t_pass=1 t_name='' t_addr='' t_len4='' t_len6=''
 
@@ -419,7 +419,40 @@ txt_join() {
 # failure ends the run in dns_query.
 
 ###
-# Expand the macros of a domain-spec (RFC 7208 section 7): %{d}, %%, %_, %-.
+# Expand the macro letter d with its transformers and delimiters (RFC 7208
+# section 7.3): split the domain at the delimiters, reverse the parts for 'r',
+# keep the given number of right-hand parts and join them with dots. Upper-case
+# D also URL-escapes, which changes no character of a host name.
+# Globals:
+#   macro_out - Set to the expansion.
+# Arguments:
+#   $1 - Domain.
+#   $2 - Transformers and delimiters, for example '', '2', 'r' or '1r-'.
+# Returns:
+#   0 if expanded, 1 on a syntax error.
+spf_macro_d() {
+  local spec="${2}" digits keep reverse=0 delims='.' i n
+  local -a parts kept=()
+  digits="${spec%%[!0-9]*}" spec="${spec:${#digits}}"
+  case "${spec}" in [rR]*) reverse=1 spec="${spec:1}" ;; *) ;; esac
+  if [ -n "${spec}" ]; then delims="${spec}"; fi
+  IFS="${delims}" read -r -a parts <<<"${1}"
+  n="${#parts[@]}" keep="${n}"
+  if [ -n "${digits}" ]; then
+    if [ "${#digits}" -gt 3 ] || [ "$((10#${digits}))" -eq 0 ]; then return 1; fi
+    if [ "$((10#${digits}))" -lt "${n}" ]; then keep=$((10#${digits})); fi
+  fi
+  for ((i = 0; i < n; i++)); do
+    if [ "${reverse}" -eq 1 ]; then kept+=("${parts[n - 1 - i]}"); else kept+=("${parts[i]}"); fi
+  done
+  kept=("${kept[@]:n-keep}")
+  printf -v macro_out '%s.' "${kept[@]}"
+  macro_out="${macro_out%.}"
+}
+
+###
+# Expand the macros of a domain-spec (RFC 7208 section 7): %{d} with its
+# transformers, %%, %_, %-.
 # Globals:
 #   ret - Set to the expansion.
 # Arguments:
@@ -429,14 +462,18 @@ txt_join() {
 #   0 if expanded, 1 if another macro needs a concrete sender, 2 on a syntax
 #   error.
 spf_expand() {
-  local rest="${1}" pct='%' status=0
+  local rest="${1}" pct='%' status=0 spec
   ret=''
   while :; do
     ret+="${rest%%"${pct}"*}"
     [ "${rest}" != "${rest#*"${pct}"}" ] || return "${status}"
     rest="${rest#*"${pct}"}"
     case "${rest}" in
-      '{d}'*) ret+="${2}" rest="${rest:3}" ;;
+      '{'[dD]*([0-9])?([rR])*([-.+,/_=])'}'*)
+        spec="${rest%%\}*}" rest="${rest#*\}}"
+        spf_macro_d "${2}" "${spec:2}" || return 2
+        ret+="${macro_out}"
+        ;;
       '{'[slodiphvSLODIPHV]*([0-9])?([rR])*([-.+,/_=])'}'*) status=1 rest="${rest#*\}}" ;;
       '%'*) ret+='%' rest="${rest:1}" ;;
       '_'*) ret+=' ' rest="${rest:1}" ;;
