@@ -229,3 +229,17 @@ run example.com
 expect_rc 1
 expect_err "spf-grabber: error: example.com > include:a.example.net > redirect=b.example.org: syntax error in term 'bogus'"
 end
+
+begin 'limits: redirect counts as a DNS lookup'
+{
+  printf 'example.com TXT "v=spf1 %sredirect=_spf.example.net"\n' "$(printf 'a:h%d.example.net ' {1..10})"
+  for n in {1..10}; do
+    printf 'h%d.example.net A 45.67.89.%d\nh%d.example.net AAAA 2a0f:1234::%d\n' "${n}" "${n}" "${n}" "${n}"
+  done
+  printf '_spf.example.net TXT "v=spf1 ip4:45.67.89.4 -all"\n'
+} | zone
+run --strict example.com
+expect_rc 1
+expect_err 'more than 10 DNS lookups (RFC 7208 section 4.6.4), a permanent failure with --strict'
+expect_no_err 'void lookups'
+end
