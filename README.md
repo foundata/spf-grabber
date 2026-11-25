@@ -83,7 +83,8 @@ than the policy.
 | `exp=...` and other `name=value` modifiers | Ignored.              |
 | Anything else                              | Fails the domain with a syntax error that quotes the term. |
 
-The macros `%{d}` (the domain whose record is read), `%%`, `%_` and `%-` are
+The macros `%{d}` (the domain whose record is read) with its transformers and
+delimiters, such as `%{d2}` or `%{dr}`, and `%{D}`, `%%`, `%_` and `%-` are
 expanded. A name that holds any other macro, such as `%{i}` or `%{s}`, depends
 on a concrete sender: `spf-grabber` warns and adds nothing for that term. A name
 that does not expand to a valid host name, an invalid address or prefix length,
@@ -105,8 +106,9 @@ an SPF check queries only the family of the connecting address.
 
 A violation is a warning by default, because SPF checkers differ and mail from
 such senders often still arrives. With `--strict` it fails the domain.
-Independent of `--strict`, more than 100 lookups for one domain, a recursion
-deeper than 20 levels and an include or redirect loop always fail the domain.
+Independent of `--strict`, more than 100 lookups or more than 100 MX names for
+one domain, a recursion deeper than 20 levels and an include or redirect loop
+always fail the domain.
 
 
 ### What cannot be listed<a id="not-listable"></a>
@@ -121,7 +123,7 @@ rejects.
 ## Requirements<a id="requirements"></a>
 
 - Bash 4.4 or newer. The script checks the version when it starts.
-- `dig` from BIND 9, tested with 9.18 and 9.20. The environment variable
+- `dig` from BIND 9, tested with 9.18. The environment variable
   `SPF_GRABBER_DIG` names another executable.
 - GNU coreutils: `sort`, `mktemp`, `mv`, `chmod`, `rm` and `cat`. `--output`
   uses `mv -T` and `chmod --reference`, which are GNU options.
@@ -179,6 +181,12 @@ options.
       --allow-non-global    Keep networks outside global unicast space.
       --min-prefix4 BITS    Refuse IPv4 networks shorter than /BITS (default 8).
       --min-prefix6 BITS    Refuse IPv6 networks shorter than /BITS (default 16).
+      --max-total4 BITS     Fail when the IPv4 networks together cover more
+                            addresses than one /BITS network (default 6, or
+                            two less than --min-prefix4 if that is smaller).
+      --max-total6 BITS     Fail when the IPv6 networks together cover more
+                            addresses than one /BITS network (default 14, or
+                            two less than --min-prefix6 if that is smaller).
       --min-entries N       Fail when the final list has fewer than N entries
                             (default 1; 0 allows an empty list).
   -k, --keep-going          Skip domains whose policy fails permanently
@@ -199,7 +207,11 @@ options.
 `-4` and `-6` filter the output only. Both families are evaluated in either
 case, so a temporary DNS failure or a too short IPv6 network fails a run with
 `-4` as well. A network shorter than `--min-prefix4` or `--min-prefix6` fails
-the domain that published it. `--resolver` takes an IP address or a host name.
+the domain given on the command line whose policy reached it. `--max-total4`
+and `--max-total6` limit the address space of the whole list, by default to a
+`/6` and a `/14`, or to four networks of the minimum prefix length when
+`--min-prefix4` or `--min-prefix6` is lowered; networks that another listed
+network covers count once. `--resolver` takes an IP address or a host name.
 `SPF_GRABBER_DIG` sets the `dig` executable, by default `dig` from `PATH`.
 
 
@@ -229,9 +241,9 @@ named `.FILE.` followed by random characters, sets its mode and renames it over
 FILE. A reader sees the old or the new list, never a partial one. When the list
 equals the content of FILE, the file stays untouched and keeps its modification
 time; only `--mode` is applied to it. The temporary file is removed on every
-exit path, including signals. A missing or unwritable directory, or a FILE that
-exists and is not a regular file, such as a symbolic link, is an error before
-any DNS query.
+exit path, including `SIGHUP`, `SIGINT` and `SIGTERM`, but not `SIGKILL`. A
+missing or unwritable directory, or a FILE that exists and is not a regular
+file, such as a symbolic link, is an error before any DNS query.
 
 
 ## Exit status<a id="exit-status"></a>
@@ -242,7 +254,10 @@ any DNS query.
 | 1      | A domain's policy failed permanently, or the result violates a guard such as `--min-entries`. Nothing was written. Problems with the output directory or a missing `dig` also end with 1. |
 | 2      | Usage error. Nothing was queried or written. |
 | 3      | `--keep-going` skipped at least one domain. The list of the other domains was written. |
-| 4      | A DNS query failed temporarily: timeout, no reply, `SERVFAIL`, `REFUSED` or another response code. Nothing was written, also with `--keep-going`, so that an outage never shrinks a published list. |
+| 4      | A DNS query failed temporarily: timeout, no reply, `SERVFAIL`, `REFUSED`, another response code, or an answer from a server that does not offer recursion. Nothing was written, also with `--keep-going`, so that an outage never shrinks a published list. |
+
+`SIGHUP`, `SIGINT` and `SIGTERM` end a run with 129, 130 and 143; nothing is
+written.
 
 
 ## Examples<a id="examples"></a>
@@ -301,7 +316,8 @@ After=network-online.target
 [Service]
 Type=oneshot
 User=spf-grabber
-ExecStart=/usr/local/bin/spf-grabber --quiet --resolver 127.0.0.1 --domains-file /etc/spf-grabber/domains.txt --output /var/www/spf/allowlist.txt
+ExecStart=/usr/local/bin/spf-grabber --resolver 127.0.0.1 --domains-file /etc/spf-grabber/domains.txt --output /var/www/spf/allowlist.txt
+TimeoutStartSec=30min
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -333,7 +349,10 @@ sudo systemctl start spf-grabber.service
 ```
 
 Every exit status other than 0 marks the service as failed, so monitoring of
-failed units also reports a policy that broke or a DNS outage. If you add
+failed units also reports a policy that broke or a DNS outage. Warnings go to
+the journal; the service omits `--quiet` so that they stay visible there.
+`TimeoutStartSec=` matters because a `Type=oneshot` service has no start timeout
+by default, and a run that does not end would block every later one. If you add
 `--keep-going` and want skipped domains not to mark the unit as failed, add
 `SuccessExitStatus=3` to the service.
 
@@ -373,7 +392,9 @@ printf '%s\n' example.com example.org | spf-grabber --domains-file -
   purpose, would otherwise open your own internal networks.
 - `all` and `+all` are refused because they authorize every address. As a list,
   such a policy would allow everyone. `--min-prefix4` and `--min-prefix6` refuse
-  very large networks for the same reason.
+  very large networks for the same reason, and `--max-total4` and
+  `--max-total6` refuse a list whose many smaller networks add up to a very
+  large part of the address space.
 - A replacement output file belongs to the user who runs `spf-grabber`; the mode
   of an existing file is kept, its owner, group, ACLs and extended attributes
   are not.
@@ -394,7 +415,7 @@ printf '%s\n' example.com example.org | spf-grabber --domains-file -
 - The void lookup limit is approximated for both address families, since a real
   SPF check queries only one.
 - `--output` needs GNU coreutils and refuses a symbolic link as FILE.
-- The parser of the `dig` output is tested with BIND 9.18 and 9.20.
+- The parser of the `dig` output is tested with captured output of BIND 9.18.
 - Only ASCII domain names are accepted; pass internationalized names in A-label
   form.
 
