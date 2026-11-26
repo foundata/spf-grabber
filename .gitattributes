@@ -16,3 +16,6 @@
 .gitignore export-ignore
 .releasing.toml export-ignore
 .rumdl.toml export-ignore
+
+# Contributor documentation; the archive is for using spf-grabber.
+DEVELOPMENT.md export-ignore
