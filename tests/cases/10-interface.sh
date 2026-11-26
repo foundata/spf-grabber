@@ -22,23 +22,36 @@ for opt in --help -h; do
   end
 done
 
+# A release rewrites the version in the script only, so the expected version
+# comes from the script's constant.
+slurp "${TOOL}"
+script="${ret}"
+version="${script#*$'\n'readonly VERSION=\'}" version="${version%%\'*}"
+
+begin 'the version constant holds a version'
+case "${version}" in
+  *[!0-9.]* | .* | *. | *..*) problem "no readonly VERSION='X.Y.Z' line in the script" ;;
+  *.*.*) ;;
+  *) problem "no readonly VERSION='X.Y.Z' line in the script" ;;
+esac
+end
+
 for opt in --version -V; do
   begin "version with ${opt}"
   run "${opt}"
   expect_rc 0
-  expect_out 'spf-grabber 1.0.0'
+  expect_out "spf-grabber ${version}"
   end
 done
 
 begin 'the version is held in one constant'
-slurp "${TOOL}"
-rest="${ret}" n=0
-while [ "${rest}" != "${rest#*1.0.0}" ]; do
-  before="${rest%%1.0.0*}" rest="${rest#*1.0.0}"
+rest="${script}" n='0'
+while [ "${rest}" != "${rest#*"${version}"}" ]; do
+  before="${rest%%"${version}"*}" rest="${rest#*"${version}"}"
   # A digit or dot next to it makes it part of an address or another number.
-  case "${before: -1}${rest:0:1}" in *[0-9.]*) ;; *) n=$((n + 1)) ;; esac
+  case "${before: -1}${rest:0:1}" in *[0-9.]*) ;; *) n="$((n + 1))" ;; esac
 done
-if [ "${n}" -ne 1 ]; then problem "1.0.0 appears ${n} times in the script"; fi
+if [ "${n}" -ne 1 ]; then problem "${version} appears ${n} times in the script"; fi
 end
 
 while IFS='|' read -r label args message; do

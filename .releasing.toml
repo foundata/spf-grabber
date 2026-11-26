@@ -1,0 +1,12 @@
+# How this repository is released, read by foundata's `release` command:
+# https://github.com/foundata/releasing/blob/main/docs/source-repositories.md
+#
+# SPDX-FileCopyrightText: foundata GmbH <https://foundata.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# spf-grabber is used from the tagged repository. Nothing is built or
+# uploaded. The version lives in CHANGELOG.md, the tag and the script's
+# VERSION constant, which --version prints.
+repository = "foundata/spf-grabber"
+ecosystem = "source-repository"
+version-files = ["spf-grabber.sh"]
