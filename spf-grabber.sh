@@ -59,6 +59,8 @@ t_kind='' t_pass='1' t_name='' t_addr='' t_len4='' t_len6=''
 ###
 # Print an error, a warning (unless --quiet) or an info line (with --verbose).
 # fail returns 1 after the error; die takes an exit status first and exits.
+# Globals:
+#   PROG, opt_quiet, opt_verbose - Read.
 # Arguments:
 #   $@ - Message.
 # Outputs:
@@ -74,15 +76,23 @@ info() { if [ "${opt_verbose}" -eq 1 ]; then printf '%s: info: %s\n' "${PROG}" "
 
 ###
 # Report a usage error and exit with status 2.
+# Globals:
+#   PROG - Read.
 # Arguments:
 #   $@ - Message.
+# Outputs:
+#   Writes the message and a pointer to --help to STDERR.
 usage_error() {
   err "$*; try '${PROG} --help' for more information"
   exit 2
 }
 
 ###
-# Print the help text to STDOUT.
+# Print the help text.
+# Arguments:
+#   None
+# Outputs:
+#   Writes the help text to STDOUT.
 print_help() {
   cat <<'EOF'
 Usage: spf-grabber [OPTION]... [DOMAIN]...
@@ -149,6 +159,8 @@ EOF
 #   $1 - Value.
 #   $2 - Minimum.
 #   $3 - Maximum.
+# Returns:
+#   0 if the value is such a number within the range, else 1.
 is_decimal() {
   case "${1}" in [0-9] | [1-9]+([0-9])) ;; *) return 1 ;; esac
   [ "${#1}" -le 9 ] && [ "${1}" -ge "${2}" ] && [ "${1}" -le "${3}" ]
@@ -159,6 +171,8 @@ is_decimal() {
 # hyphen and underscore, 1 to 63 characters each, 253 in total.
 # Arguments:
 #   $1 - Name.
+# Returns:
+#   0 if the name is valid, else 1.
 is_hostname() {
   local label
   local -a labels
@@ -174,6 +188,8 @@ is_hostname() {
 #   ret - Set to the address as integer.
 # Arguments:
 #   $1 - Address.
+# Returns:
+#   0 if the address is valid, else 1.
 ipv4_parse() {
   local octet
   local -a octets
@@ -192,8 +208,11 @@ ipv4_parse() {
 # optionally a dotted-quad tail for the last two groups.
 # Globals:
 #   ip6 - Set to the eight 16-bit groups as integers.
+#   ret - Modified for a dotted-quad tail.
 # Arguments:
 #   $1 - Address.
+# Returns:
+#   0 if the address is valid, else 1.
 ipv6_parse() {
   local addr="${1}" head tail colons fill='0' n='0' group
   local -a groups
@@ -242,6 +261,8 @@ ipv6_mask() {
 # Globals:
 #   ip6 - Read.
 #   ret - Set to the text form.
+# Arguments:
+#   None
 ipv6_format() {
   local i hex best='-1' best_len='1' run='0'
   for i in 0 1 2 3 4 5 6 7; do
@@ -268,10 +289,13 @@ ipv6_format() {
 #   net_text, net_len - Set to the normalized network and its length.
 #   net_cleared - Set to 1 if host bits were cleared.
 #   net_nonglobal - Set to 1 if the network overlaps non-global space.
+#   ret, ip6 - Modified.
 # Arguments:
 #   $1 - Family, 4 or 6.
 #   $2 - Address.
 #   $3 - Prefix length; empty for a single address.
+# Returns:
+#   0 if the address and the prefix length are valid, else 1.
 net_parse() {
   local len="${3}" net range rnet m hex before
   net_nonglobal='0' net_cleared='0'
@@ -314,6 +338,8 @@ net_parse() {
 # Arguments:
 #   $1 - Sort key of the covering candidate.
 #   $2 - Sort key of the other network.
+# Returns:
+#   0 if the candidate covers the other network, else 1.
 net_covers() {
   local a="${1:1}" b="${2:1}" len n r
   len="$((10#${a#*/}))"
@@ -335,7 +361,8 @@ net_covers() {
 #   $2 - Name without trailing dot.
 #   $3 - Record type.
 # Outputs:
-#   Exits with status 4 on a temporary failure.
+#   Writes info lines to STDERR. Exits with status 4 after an error on a
+#   temporary failure.
 dns_query() {
   local key="${3} ${2}" out rc line rtype rdata status='' flags=''
   local -a cmd
@@ -456,6 +483,7 @@ spf_macro_d() {
 # transformers, %%, %_, %-.
 # Globals:
 #   ret - Set to the expansion.
+#   macro_out - Modified.
 # Arguments:
 #   $1 - Domain-spec.
 #   $2 - Current domain.
@@ -507,6 +535,7 @@ spf_target_name() {
 #   t_pass - Set to 1 for the qualifier '+' or none, else 0.
 #   t_name, t_addr - Set to the domain-spec and the address.
 #   t_len4, t_len6 - Set to the prefix lengths; for ip6, t_len4 holds it.
+#   ret, macro_out, ip6, net_* - Modified by the checks.
 # Arguments:
 #   $1 - Term.
 # Returns:
@@ -556,11 +585,16 @@ spf_parse_term() {
 # fail, and the hard cap, which always fails.
 # Globals:
 #   u_lookups, u_void4, u_void6, u_warn_lookups, u_warn_voids - Modified.
+#   HARD_LOOKUPS, RFC_LOOKUPS, RFC_VOIDS - Read.
 # Arguments:
 #   $1 - Context for messages.
 #   $2 - Additional DNS lookups.
 #   $3 - Additional void lookups, as an SPF check for IPv4 would count them.
 #   $4 - Additional void lookups, as an SPF check for IPv6 would count them.
+# Outputs:
+#   Writes a warning or an error to STDERR when a limit is exceeded.
+# Returns:
+#   1 on a permanent failure.
 spf_count() {
   u_lookups="$((u_lookups + ${2}))" u_void4="$((u_void4 + ${3}))" u_void6="$((u_void6 + ${4}))"
   [ "${u_lookups}" -le "${HARD_LOOKUPS}" ] || fail "${1}: more than ${HARD_LOOKUPS} DNS lookups" || return
@@ -578,9 +612,13 @@ spf_count() {
 ###
 # Report a processing-limit violation as a warning, or with --strict as a
 # permanent failure.
+# Globals:
+#   opt_strict - Read.
 # Arguments:
 #   $1 - Context for messages.
 #   $2 - Violation.
+# Outputs:
+#   Writes the warning or the error to STDERR.
 # Returns:
 #   1 with --strict.
 spf_limit() {
@@ -600,6 +638,8 @@ spf_limit() {
 #   $1 - Context for messages.
 #   $2 - Preceding mechanism that does not pass, or empty.
 #   $3 - Term that adds networks.
+# Outputs:
+#   Writes the warning to STDERR.
 spf_warn_broader() {
   if [ -n "${2}" ] && [ "${u_warn_broader}" -eq 0 ]; then
     u_warn_broader='1'
@@ -613,12 +653,18 @@ spf_warn_broader() {
 # prefix length guard and the non-global filter.
 # Globals:
 #   u_nets - Extended.
+#   opt_min4, opt_min6, opt_non_global - Read.
+#   net_* - Set by net_parse.
 # Arguments:
 #   $1 - Context for messages.
 #   $2 - Origin for messages.
 #   $3 - Family, 4 or 6.
 #   $4 - Address.
 #   $5 - Prefix length, may be empty.
+# Outputs:
+#   Writes an error, a warning or info lines to STDERR.
+# Returns:
+#   1 on a permanent failure.
 spf_add() {
   local min="${opt_min4}"
   net_parse "${3}" "${4}" "${5}" || fail "${1}: ${2}: invalid address '${4}' in the DNS answer" || return
@@ -635,10 +681,17 @@ spf_add() {
 
 ###
 # Evaluate an a or mx mechanism that passes, from the t_* globals.
+# Globals:
+#   t_kind, t_name, t_len4, t_len6 - Read.
+#   u_mx_names - Modified.
 # Arguments:
 #   $1 - Context for messages.
 #   $2 - Current domain.
 #   $3 - Term.
+# Outputs:
+#   Writes errors, warnings and info lines to STDERR.
+# Returns:
+#   1 on a permanent failure.
 spf_mech_addr() {
   local kind="${t_kind}" len4="${t_len4:-32}" len6="${t_len6:-128}" name="${2}"
   local host rr family type len
@@ -688,6 +741,7 @@ spf_mech_addr() {
 # Evaluate the policy of an include or redirect target.
 # Globals:
 #   u_stack, u_done - Read and modified.
+#   u_domain, u_lookups, u_void4, u_void6 - Read.
 # Arguments:
 #   $1 - Context for messages.
 #   $2 - Current domain.
@@ -695,6 +749,10 @@ spf_mech_addr() {
 #   $4 - Chain that led to the current domain.
 #   $5 - 'include' or 'redirect'.
 #   $6 - Target domain-spec.
+# Outputs:
+#   Writes errors, warnings and info lines to STDERR.
+# Returns:
+#   1 on a permanent failure.
 spf_descend() {
   local sep=':' target chain lookups void4 void6
   if [ "${5}" = 'redirect' ]; then sep='='; fi
@@ -730,6 +788,10 @@ spf_descend() {
 #   $1 - Domain whose record is evaluated (the current domain).
 #   $2 - Recursion depth.
 #   $3 - Chain of include and redirect steps that led here.
+# Outputs:
+#   Writes errors, warnings and info lines to STDERR.
+# Returns:
+#   1 on a permanent failure.
 spf_eval() {
   local ctx="${u_domain}${3}" record='' count='0' rr term redirect='' nonpass=''
   local -a terms
@@ -785,6 +847,10 @@ spf_eval() {
 #   all_nets - Extended.
 # Arguments:
 #   $1 - Domain.
+# Outputs:
+#   Writes errors, warnings and info lines to STDERR.
+# Returns:
+#   1 on a permanent failure of the policy.
 eval_user_domain() {
   local key
   u_domain="${1}" u_lookups='0' u_void4='0' u_void6='0' u_mx_names='0'
@@ -805,6 +871,12 @@ eval_user_domain() {
 # Globals:
 #   all_nets, opt_collapse, opt_family, opt_cidr, opt_total4, opt_total6 - Read.
 #   result - Set to the output lines.
+# Arguments:
+#   None
+# Outputs:
+#   Writes an error or info lines to STDERR.
+# Returns:
+#   1 if sort fails or the networks cover too many addresses.
 build_list() {
   local sorted key text last='' outer='' total='0' bits len size limit="$((1 << 32))"
   result=()
@@ -845,6 +917,13 @@ build_list() {
 # Globals:
 #   result, opt_output, opt_mode, out_dir, out_base - Read.
 #   tmp_file - Set while the temporary file exists.
+# Arguments:
+#   None
+# Outputs:
+#   Writes the list to STDOUT without --output; an error or info lines to
+#   STDERR.
+# Returns:
+#   1 if the list cannot be written.
 write_list() {
   local content='' existing=''
   if [ "${#result[@]}" -gt 0 ]; then printf -v content '%s\n' "${result[@]}"; fi
@@ -880,8 +959,10 @@ write_list() {
 # Globals:
 #   opt_output - Read.
 #   out_dir, out_base - Set.
+# Arguments:
+#   None
 # Outputs:
-#   Exits with status 1 on a problem.
+#   Writes an error to STDERR and exits with status 1 on a problem.
 check_output() {
   out_dir="${opt_output%/*}" out_base="${opt_output##*/}"
   case "${opt_output}" in */*) : "${out_dir:=/}" ;; *) out_dir='.' ;; esac
@@ -898,6 +979,9 @@ check_output() {
 #   domains, domain_seen - Extended.
 # Arguments:
 #   $1 - Domain.
+# Outputs:
+#   Writes a usage error to STDERR and exits with status 2 for an invalid
+#   domain.
 add_domain() {
   local domain="${1,,}"
   domain="${domain%.}"
@@ -911,8 +995,15 @@ add_domain() {
 
 ###
 # Read domains, one per line, ignoring blank lines and text after '#'.
+# Globals:
+#   domains, domain_seen - Extended.
+# Arguments:
+#   None
 # Inputs:
 #   Reads lines from STDIN.
+# Outputs:
+#   Writes a usage error to STDERR and exits with status 2 for an invalid
+#   domain.
 read_domain_lines() {
   local line
   while IFS= read -r line || [ -n "${line}" ]; do
@@ -930,6 +1021,9 @@ read_domain_lines() {
 #   $2 - Value.
 #   $3 - Minimum.
 #   $4 - Maximum.
+# Outputs:
+#   Writes a usage error to STDERR and exits with status 2 for an invalid
+#   value.
 opt_number() {
   is_decimal "${2}" "${3}" "${4}" || usage_error "invalid value '${2}' for ${1}: expected a number from ${3} to ${4}"
 }
@@ -938,8 +1032,12 @@ opt_number() {
 # Parse the command line.
 # Globals:
 #   opt_*, domain_args, domain_files - Set.
+#   PROG, VERSION - Read.
 # Arguments:
 #   $@ - Command-line arguments.
+# Outputs:
+#   Writes the help text or the version to STDOUT and exits; writes a usage
+#   error to STDERR and exits with status 2.
 parse_args() {
   local arg name value has_value
   while [ "$#" -gt 0 ]; do
@@ -1018,6 +1116,10 @@ parse_args() {
 # Remove the temporary output file on every exit path.
 # Globals:
 #   tmp_file - Read.
+# Arguments:
+#   None
+# Returns:
+#   Exits with the exit status the trap was entered with.
 # shellcheck disable=SC2329 # invoked by the EXIT trap
 cleanup() {
   local status="$?"
@@ -1027,8 +1129,16 @@ cleanup() {
 
 ###
 # Main entry point.
+# Globals:
+#   SPF_GRABBER_DIG, NON_GLOBAL4, domain_args, domain_files, domains, result,
+#   opt_* - Read.
+#   dig_bin, ng4 - Set.
 # Arguments:
 #   $@ - Command-line arguments.
+# Outputs:
+#   Writes the list to STDOUT or the output file, messages to STDERR.
+# Returns:
+#   Exits with a status documented in the help text.
 main() {
   local domain file range skipped='0'
   trap cleanup EXIT
