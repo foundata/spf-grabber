@@ -703,7 +703,8 @@ spf_descend() {
   fi
   spf_target_name "${ret}" || fail "${1}: '${5}${sep}${6}' names an invalid domain" || return
   target="${ret}" chain="${4} > ${5}${sep}${ret}"
-  [ -z "${u_stack[${target}]+set}" ] || fail "${u_domain}${chain}: loop, ${target} is already being evaluated" || return
+  [ -z "${u_stack[${target}]+set}" ] \
+    || fail "${u_domain}${chain}: loop, ${target} is already being evaluated" || return
   [ "${3}" -lt "${MAX_DEPTH}" ] || fail "${u_domain}${chain}: recursion deeper than ${MAX_DEPTH} levels" || return
   if [ -n "${u_done[${target}]+set}" ]; then
     # Evaluated once, counted again, as an SPF check would query it again.
@@ -818,7 +819,8 @@ build_list() {
       if [ "${key:0:1}" = 4 ]; then bits="${opt_total4}"; fi
       size="$((len < bits ? 0 : (len - bits > 32 ? 1 : 1 << (32 - (len - bits)))))"
       if [ "${len}" -lt "${bits}" ] || [ "${size}" -gt "$((limit - total))" ]; then
-        fail "the IPv${key:0:1} networks of the list cover more addresses than a /${bits} (--max-total${key:0:1}), reached at ${text}"
+        fail "the IPv${key:0:1} networks of the list cover more addresses than a /${bits}" \
+          "(--max-total${key:0:1}), reached at ${text}"
         return
       fi
       total="$((total + size))"
@@ -952,7 +954,8 @@ parse_args() {
       *) domain_args+=("${arg}") && continue ;;
     esac
     case "${name}" in
-      -[for] | --domains-file | --output | --mode | --min-prefix[46] | --max-total[46] | --min-entries | --resolver | --timeout | --tries)
+      -[for] | --domains-file | --output | --mode | --min-prefix[46] | --max-total[46] | \
+        --min-entries | --resolver | --timeout | --tries)
         if [ "${has_value}" -eq 0 ]; then
           [ "$#" -gt 0 ] || usage_error "option '${name}' requires a value"
           value="${1}"
