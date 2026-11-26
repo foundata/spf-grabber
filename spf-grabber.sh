@@ -23,6 +23,7 @@ export PATH="${PATH:-/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bi
 # The C locale gives case conversion, patterns and sort plain byte semantics,
 # which is what host names, addresses and the hex sort keys need.
 export LC_ALL='C'
+readonly LC_ALL
 set -u
 set +o pipefail
 shopt -s extglob
