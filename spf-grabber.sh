@@ -29,16 +29,16 @@ shopt -s extglob
 
 readonly VERSION='1.0.0'
 readonly PROG='spf-grabber'
-readonly RFC_LOOKUPS=10 RFC_VOIDS=2 RFC_MX_NAMES=10 HARD_LOOKUPS=100 HARD_MX_NAMES=100 MAX_DEPTH=20
+readonly RFC_LOOKUPS='10' RFC_VOIDS='2' RFC_MX_NAMES='10' HARD_LOOKUPS='100' HARD_MX_NAMES='100' MAX_DEPTH='20'
 readonly -a NON_GLOBAL4=('0.0.0.0/8' '10.0.0.0/8' '100.64.0.0/10' '127.0.0.0/8'
   '169.254.0.0/16' '172.16.0.0/12' '192.0.0.0/24' '192.0.2.0/24' '192.168.0.0/16'
   '198.18.0.0/15' '198.51.100.0/24' '203.0.113.0/24' '224.0.0.0/3')
 
 # Options
-opt_output='' opt_mode='' opt_family='' opt_ipv4=0 opt_ipv6=0 opt_cidr=0
-opt_collapse=0 opt_non_global=0 opt_min4=8 opt_min6=16 opt_total4='' opt_total6='' opt_min_entries=1
-opt_keep_going=0 opt_strict=0 opt_resolver='' opt_timeout=5 opt_tries=3
-opt_quiet=0 opt_verbose=0
+opt_output='' opt_mode='' opt_family='' opt_ipv4='0' opt_ipv6='0' opt_cidr='0'
+opt_collapse='0' opt_non_global='0' opt_min4='8' opt_min6='16' opt_total4='' opt_total6='' opt_min_entries='1'
+opt_keep_going='0' opt_strict='0' opt_resolver='' opt_timeout='5' opt_tries='3'
+opt_quiet='0' opt_verbose='0'
 
 # Run state
 dig_bin='' tmp_file='' out_dir='' out_base=''
@@ -46,14 +46,14 @@ domains=() domain_args=() domain_files=() result=() ng4=()
 declare -A domain_seen=() all_nets=() dns_cache=() dns_void=()
 
 # State of the domain given by the user that is being evaluated
-u_domain='' u_lookups=0 u_void4=0 u_void6=0 u_mx_names=0
-u_warn_lookups=0 u_warn_voids=0 u_warn_broader=0
+u_domain='' u_lookups='0' u_void4='0' u_void6='0' u_mx_names='0'
+u_warn_lookups='0' u_warn_voids='0' u_warn_broader='0'
 declare -A u_nets=() u_stack=() u_done=()
 
 # Results of helper functions
-ret='' macro_out='' ip6=() dns_rr=() dns_isvoid=0
-net_key='' net_text='' net_len=0 net_cleared=0 net_nonglobal=0
-t_kind='' t_pass=1 t_name='' t_addr='' t_len4='' t_len6=''
+ret='' macro_out='' ip6=() dns_rr=() dns_isvoid='0'
+net_key='' net_text='' net_len='0' net_cleared='0' net_nonglobal='0'
+t_kind='' t_pass='1' t_name='' t_addr='' t_len4='' t_len6=''
 
 ###
 # Print an error, a warning (unless --quiet) or an info line (with --verbose).
@@ -182,7 +182,7 @@ ipv4_parse() {
   for octet in "${octets[@]}"; do
     case "${octet}" in [0-9] | [1-9][0-9] | 1[0-9][0-9] | 2[0-4][0-9] | 25[0-5]) ;; *) return 1 ;; esac
   done
-  ret=$(((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]))
+  ret="$(((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]))"
 }
 
 ###
@@ -194,7 +194,7 @@ ipv4_parse() {
 # Arguments:
 #   $1 - Address.
 ipv6_parse() {
-  local addr="${1}" head tail colons fill='0' n=0 group
+  local addr="${1}" head tail colons fill='0' n='0' group
   local -a groups
   case "${addr}" in '' | *[!0-9A-Fa-f:.]* | *:::* | *::*::* | :[!:]* | *[!:]:) return 1 ;; *) ;; esac
   tail="${addr##*:}"
@@ -203,11 +203,11 @@ ipv6_parse() {
     printf -v tail '%x:%x' "$((ret >> 16))" "$((ret & 65535))"
     addr="${addr%:*}:${tail}"
   fi
-  case "${addr}" in *.*) return 1 ;; *::*) ;; *) n=8 ;; esac
+  case "${addr}" in *.*) return 1 ;; *::*) ;; *) n='8' ;; esac
   if [ "${n}" -eq 0 ]; then
     head="${addr%%::*}" tail="${addr#*::}"
     colons="${head//[!:]/}${tail//[!:]/}"
-    n=$((${#colons} + (${#head} > 0) + (${#tail} > 0)))
+    n="$((${#colons} + (${#head} > 0) + (${#tail} > 0)))"
     [ "${n}" -le 7 ] || return 1
     for ((n = n + 1; n < 8; n++)); do fill+=':0'; done
     addr="${head}${head:+:}${fill}${tail:+:}${tail}"
@@ -230,8 +230,8 @@ ipv6_parse() {
 ipv6_mask() {
   local i bits
   for i in 0 1 2 3 4 5 6 7; do
-    bits=$((${1} - i * 16)) && bits=$((bits < 0 ? 0 : (bits > 16 ? 16 : bits)))
-    ip6[i]=$((ip6[i] & (0xFFFF << (16 - bits)) & 0xFFFF))
+    bits="$((${1} - i * 16))" && bits="$((bits < 0 ? 0 : (bits > 16 ? 16 : bits)))"
+    ip6[i]="$((ip6[i] & (0xFFFF << (16 - bits)) & 0xFFFF))"
   done
 }
 
@@ -242,10 +242,10 @@ ipv6_mask() {
 #   ip6 - Read.
 #   ret - Set to the text form.
 ipv6_format() {
-  local i hex best=-1 best_len=1 run=0
+  local i hex best='-1' best_len='1' run='0'
   for i in 0 1 2 3 4 5 6 7; do
-    run=$(((run + 1) * (ip6[i] == 0)))
-    if [ "${run}" -gt "${best_len}" ]; then best=$((i - run + 1)) best_len="${run}"; fi
+    run="$(((run + 1) * (ip6[i] == 0)))"
+    if [ "${run}" -gt "${best_len}" ]; then best="$((i - run + 1))" best_len="${run}"; fi
   done
   ret=''
   for i in 0 1 2 3 4 5 6 7; do
@@ -273,17 +273,17 @@ ipv6_format() {
 #   $3 - Prefix length; empty for a single address.
 net_parse() {
   local len="${3}" net range rnet m hex before
-  net_nonglobal=0 net_cleared=0
+  net_nonglobal='0' net_cleared='0'
   if [ "${1}" = 4 ]; then
     : "${len:=32}"
     if ! is_decimal "${len}" 0 32 || ! ipv4_parse "${2}"; then return 1; fi
-    net=$((ret & (0xFFFFFFFF << (32 - len)) & 0xFFFFFFFF))
-    if [ "${net}" -ne "${ret}" ]; then net_cleared=1; fi
+    net="$((ret & (0xFFFFFFFF << (32 - len)) & 0xFFFFFFFF))"
+    if [ "${net}" -ne "${ret}" ]; then net_cleared='1'; fi
     # Aligned blocks overlap only if one contains the other.
     for range in "${ng4[@]}"; do
       rnet="${range% *}" m="${range#* }"
       if [ "${len}" -lt "${m}" ]; then m="${len}"; fi
-      if [ "$((net >> (32 - m)))" -eq "$((rnet >> (32 - m)))" ]; then net_nonglobal=1; fi
+      if [ "$((net >> (32 - m)))" -eq "$((rnet >> (32 - m)))" ]; then net_nonglobal='1'; fi
     done
     printf -v net_key '4%08x/%03d' "${net}" "${len}"
     net_text="$((net >> 24)).$((net >> 16 & 255)).$((net >> 8 & 255)).$((net & 255))/${len}"
@@ -292,13 +292,13 @@ net_parse() {
     if ! is_decimal "${len}" 0 128 || ! ipv6_parse "${2}"; then return 1; fi
     before="${ip6[*]}"
     ipv6_mask "${len}"
-    if [ "${before}" != "${ip6[*]}" ]; then net_cleared=1; fi
+    if [ "${before}" != "${ip6[*]}" ]; then net_cleared='1'; fi
     # Non-global: not inside 2000::/3, or overlapping 2001:db8::/32
-    net=$(((ip6[0] << 16) | ip6[1])) m="${len}"
-    if [ "${m}" -gt 32 ]; then m=32; fi
+    net="$(((ip6[0] << 16) | ip6[1]))" m="${len}"
+    if [ "${m}" -gt 32 ]; then m='32'; fi
     if [ "${len}" -lt 3 ] || [ "$((ip6[0] & 0xE000))" -ne "$((0x2000))" ] \
       || [ "$((net >> (32 - m)))" -eq "$((0x20010db8 >> (32 - m)))" ]; then
-      net_nonglobal=1
+      net_nonglobal='1'
     fi
     printf -v hex '%04x' "${ip6[@]}"
     printf -v net_key '6%s/%03d' "${hex}" "${len}"
@@ -315,9 +315,9 @@ net_parse() {
 #   $2 - Sort key of the other network.
 net_covers() {
   local a="${1:1}" b="${2:1}" len n r
-  len=$((10#${a#*/}))
+  len="$((10#${a#*/}))"
   [ "${len}" -le "$((10#${b#*/}))" ] || return 1
-  n=$((len / 4)) r=$((len % 4))
+  n="$((len / 4))" r="$((len % 4))"
   [ "${a:0:n}" = "${b:0:n}" ] || return 1
   [ "${r}" -eq 0 ] || [ "$((16#${a:n:1} >> (4 - r)))" -eq "$((16#${b:n:1} >> (4 - r)))" ]
 }
@@ -374,7 +374,7 @@ dns_query() {
     NXDOMAIN) dns_rr=() ;;
     *) die 4 "${1}: DNS query for ${2} ${3} failed temporarily (${status:-no response code}); nothing written" ;;
   esac
-  dns_isvoid=$((${#dns_rr[@]} == 0))
+  dns_isvoid="$((${#dns_rr[@]} == 0))"
   dns_void["${key}"]="${dns_isvoid}"
   printf -v rdata '%s\n' "${dns_rr[@]}"
   dns_cache["${key}"]="${rdata%$'\n'}"
@@ -390,16 +390,16 @@ dns_query() {
 # Arguments:
 #   $1 - Record data as printed by dig.
 txt_join() {
-  local rest="${1}" chunk code quoted=0 q='"' bs=$'\\'
+  local rest="${1}" chunk code quoted='0' q='"' bs=$'\\'
   ret=''
   while [ -n "${rest}" ]; do
     # Inside quotes only '"' and '\' are special, outside also whitespace.
     if [ "${quoted}" -eq 1 ]; then chunk="${rest%%["${q}${bs}"]*}"; else chunk="${rest%%["${q}${bs}"[:space:]]*}"; fi
     ret+="${chunk}" rest="${rest:${#chunk}}"
     case "${rest}" in
-      "${q}"*) quoted=$((1 - quoted)) rest="${rest:1}" ;;
+      "${q}"*) quoted="$((1 - quoted))" rest="${rest:1}" ;;
       "${bs}"[0-9][0-9][0-9]*)
-        code=$((10#${rest:1:3}))
+        code="$((10#${rest:1:3}))"
         if [ "${code}" -ge 32 ] && [ "${code}" -le 126 ]; then
           printf -v chunk '%03o' "${code}"
           printf -v chunk '%b' "\\0${chunk}"
@@ -431,16 +431,16 @@ txt_join() {
 # Returns:
 #   0 if expanded, 1 on a syntax error.
 spf_macro_d() {
-  local spec="${2}" digits keep reverse=0 delims='.' i n
+  local spec="${2}" digits keep reverse='0' delims='.' i n
   local -a parts kept=()
   digits="${spec%%[!0-9]*}" spec="${spec:${#digits}}"
-  case "${spec}" in [rR]*) reverse=1 spec="${spec:1}" ;; *) ;; esac
+  case "${spec}" in [rR]*) reverse='1' spec="${spec:1}" ;; *) ;; esac
   if [ -n "${spec}" ]; then delims="${spec}"; fi
   IFS="${delims}" read -r -a parts <<<"${1}"
   n="${#parts[@]}" keep="${n}"
   if [ -n "${digits}" ]; then
     if [ "${#digits}" -gt 3 ] || [ "$((10#${digits}))" -eq 0 ]; then return 1; fi
-    if [ "$((10#${digits}))" -lt "${n}" ]; then keep=$((10#${digits})); fi
+    if [ "$((10#${digits}))" -lt "${n}" ]; then keep="$((10#${digits}))"; fi
   fi
   for ((i = 0; i < n; i++)); do
     if [ "${reverse}" -eq 1 ]; then kept+=("${parts[n - 1 - i]}"); else kept+=("${parts[i]}"); fi
@@ -462,7 +462,7 @@ spf_macro_d() {
 #   0 if expanded, 1 if another macro needs a concrete sender, 2 on a syntax
 #   error.
 spf_expand() {
-  local rest="${1}" pct='%' status=0 spec
+  local rest="${1}" pct='%' status='0' spec
   ret=''
   while :; do
     ret+="${rest%%"${pct}"*}"
@@ -474,7 +474,7 @@ spf_expand() {
         spf_macro_d "${2}" "${spec:2}" || return 2
         ret+="${macro_out}"
         ;;
-      '{'[slodiphvSLODIPHV]*([0-9])?([rR])*([-.+,/_=])'}'*) status=1 rest="${rest#*\}}" ;;
+      '{'[slodiphvSLODIPHV]*([0-9])?([rR])*([-.+,/_=])'}'*) status='1' rest="${rest#*\}}" ;;
       '%'*) ret+='%' rest="${rest:1}" ;;
       '_'*) ret+=' ' rest="${rest:1}" ;;
       '-'*) ret+='%20' rest="${rest:1}" ;;
@@ -512,7 +512,7 @@ spf_target_name() {
 #   0 if the term is valid, 1 on a syntax error.
 spf_parse_term() {
   local body="${1}" lower rest
-  t_kind='' t_pass=1 t_name='' t_addr='' t_len4='' t_len6=''
+  t_kind='' t_pass='1' t_name='' t_addr='' t_len4='' t_len6=''
   case "${body}" in
     [A-Za-z]*([A-Za-z0-9_.-])=*)
       lower="${body%%=*}" t_kind='modifier'
@@ -520,7 +520,7 @@ spf_parse_term() {
       if [ "${t_kind}" = 'redirect' ] && [ -z "${t_name}" ]; then return 1; fi
       ;;
     *)
-      case "${body}" in [-~?]*) t_pass=0 body="${body:1}" ;; +*) body="${body:1}" ;; *) ;; esac
+      case "${body}" in [-~?]*) t_pass='0' body="${body:1}" ;; +*) body="${body:1}" ;; *) ;; esac
       lower="${body,,}"
       case "${lower}" in
         all | ptr) t_kind="${lower}" ;;
@@ -561,14 +561,14 @@ spf_parse_term() {
 #   $3 - Additional void lookups, as an SPF check for IPv4 would count them.
 #   $4 - Additional void lookups, as an SPF check for IPv6 would count them.
 spf_count() {
-  u_lookups=$((u_lookups + ${2})) u_void4=$((u_void4 + ${3})) u_void6=$((u_void6 + ${4}))
+  u_lookups="$((u_lookups + ${2}))" u_void4="$((u_void4 + ${3}))" u_void6="$((u_void6 + ${4}))"
   [ "${u_lookups}" -le "${HARD_LOOKUPS}" ] || fail "${1}: more than ${HARD_LOOKUPS} DNS lookups" || return
   if [ "${u_lookups}" -gt "${RFC_LOOKUPS}" ] && [ "${u_warn_lookups}" -eq 0 ]; then
-    u_warn_lookups=1
+    u_warn_lookups='1'
     spf_limit "${1}" "more than ${RFC_LOOKUPS} DNS lookups" || return 1
   fi
   if [ "$((u_void4 > RFC_VOIDS || u_void6 > RFC_VOIDS))" -eq 1 ] && [ "${u_warn_voids}" -eq 0 ]; then
-    u_warn_voids=1
+    u_warn_voids='1'
     spf_limit "${1}" "more than ${RFC_VOIDS} void lookups" || return 1
   fi
   return 0
@@ -601,7 +601,7 @@ spf_limit() {
 #   $3 - Term that adds networks.
 spf_warn_broader() {
   if [ -n "${2}" ] && [ "${u_warn_broader}" -eq 0 ]; then
-    u_warn_broader=1
+    u_warn_broader='1'
     warn "${1}: '${2}' precedes '${3}': the list may be broader than the policy," \
       'because an exclusion cannot be expressed in a flat list'
   fi
@@ -652,7 +652,7 @@ spf_mech_addr() {
   fi
   hosts=("${name}")
   if [ "${kind}" = 'mx' ]; then
-    dns_query "${1}" "${name}" MX
+    dns_query "${1}" "${name}" 'MX'
     answers=("${dns_rr[@]}") hosts=()
     if [ "${dns_isvoid}" -eq 1 ]; then spf_count "${1}" 0 1 1 || return 1; fi
     for rr in "${answers[@]}"; do
@@ -665,7 +665,7 @@ spf_mech_addr() {
       spf_limit "${1}" "'${3}' has more than ${RFC_MX_NAMES} MX names" || return 1
     fi
     # Each MX name costs two queries, so their total is capped like lookups.
-    u_mx_names=$((u_mx_names + ${#hosts[@]}))
+    u_mx_names="$((u_mx_names + ${#hosts[@]}))"
     [ "${u_mx_names}" -le "${HARD_MX_NAMES}" ] || fail "${1}: more than ${HARD_MX_NAMES} MX names" || return
   fi
   for host in "${hosts[@]}"; do
@@ -713,7 +713,7 @@ spf_descend() {
     return
   fi
   lookups="${u_lookups}" void4="${u_void4}" void6="${u_void6}"
-  u_stack["${target}"]=1
+  u_stack["${target}"]='1'
   spf_eval "${target}" "$((${3} + 1))" "${chain}" || return 1
   unset "u_stack[${target}]"
   u_done["${target}"]="$((u_lookups - lookups)) $((u_void4 - void4)) $((u_void6 - void6))"
@@ -729,13 +729,13 @@ spf_descend() {
 #   $2 - Recursion depth.
 #   $3 - Chain of include and redirect steps that led here.
 spf_eval() {
-  local ctx="${u_domain}${3}" record='' count=0 rr term redirect='' nonpass=''
+  local ctx="${u_domain}${3}" record='' count='0' rr term redirect='' nonpass=''
   local -a terms
-  dns_query "${ctx}" "${1}" TXT
+  dns_query "${ctx}" "${1}" 'TXT'
   if [ "${dns_isvoid}" -eq 1 ] && [ "${2}" -gt 0 ]; then spf_count "${ctx}" 0 1 1 || return 1; fi
   for rr in "${dns_rr[@]}"; do
     txt_join "${rr}"
-    case "${ret,,}" in 'v=spf1' | 'v=spf1 '*) record="${ret}" count=$((count + 1)) ;; *) ;; esac
+    case "${ret,,}" in 'v=spf1' | 'v=spf1 '*) record="${ret}" count="$((count + 1))" ;; *) ;; esac
   done
   [ "${count}" -gt 0 ] || fail "${ctx}: no SPF record found" || return
   [ "${count}" -eq 1 ] || fail "${ctx}: ${count} SPF records found, only one is allowed" || return
@@ -766,14 +766,14 @@ spf_eval() {
     case "${t_kind}" in
       ip4 | ip6) spf_add "${ctx}" "${term}" "${t_kind#ip}" "${t_addr}" "${t_len4}" || return 1 ;;
       a | mx) spf_mech_addr "${ctx}" "${1}" "${term}" || return 1 ;;
-      include) spf_descend "${ctx}" "${1}" "${2}" "${3}" include "${t_name}" || return 1 ;;
+      include) spf_descend "${ctx}" "${1}" "${2}" "${3}" 'include' "${t_name}" || return 1 ;;
       *) warn "${ctx}: '${term}' cannot be enumerated, it adds nothing to the list" ;;
     esac
   done
   [ -n "${redirect}" ] || return 0
   spf_count "${ctx}" 1 0 0 || return 1
   spf_warn_broader "${ctx}" "${nonpass}" "redirect=${redirect}"
-  spf_descend "${ctx}" "${1}" "${2}" "${3}" redirect "${redirect}"
+  spf_descend "${ctx}" "${1}" "${2}" "${3}" 'redirect' "${redirect}"
 }
 
 ###
@@ -785,10 +785,10 @@ spf_eval() {
 #   $1 - Domain.
 eval_user_domain() {
   local key
-  u_domain="${1}" u_lookups=0 u_void4=0 u_void6=0 u_mx_names=0
-  u_warn_lookups=0 u_warn_voids=0 u_warn_broader=0
+  u_domain="${1}" u_lookups='0' u_void4='0' u_void6='0' u_mx_names='0'
+  u_warn_lookups='0' u_warn_voids='0' u_warn_broader='0'
   u_nets=() u_stack=() u_done=()
-  u_stack["${1}"]=1
+  u_stack["${1}"]='1'
   spf_eval "${1}" 0 '' || return 1
   for key in "${!u_nets[@]}"; do all_nets["${key}"]="${u_nets[${key}]}"; done
   info "${1}: ${#u_nets[@]} network(s), ${u_lookups} DNS lookup(s)"
@@ -804,24 +804,24 @@ eval_user_domain() {
 #   all_nets, opt_collapse, opt_family, opt_cidr, opt_total4, opt_total6 - Read.
 #   result - Set to the output lines.
 build_list() {
-  local sorted key text last='' outer='' total=0 bits len size limit=$((1 << 32))
+  local sorted key text last='' outer='' total='0' bits len size limit="$((1 << 32))"
   result=()
   [ "${#all_nets[@]}" -gt 0 ] || return 0
   sorted="$(printf '%s\n' "${!all_nets[@]}" | sort)" || fail 'sort failed' || return
   while IFS= read -r key; do
     text="${all_nets[${key}]}"
     if [ -n "${opt_family}" ] && [ "${key:0:1}" != "${opt_family}" ]; then continue; fi
-    if [ "${outer:0:1}" != "${key:0:1}" ]; then outer='' total=0; fi
+    if [ "${outer:0:1}" != "${key:0:1}" ]; then outer='' total='0'; fi
     # A network inside the last counted one adds no addresses.
     if [ -z "${outer}" ] || ! net_covers "${outer}" "${key}"; then
-      outer="${key}" len=$((10#${key#*/})) bits="${opt_total6}"
+      outer="${key}" len="$((10#${key#*/}))" bits="${opt_total6}"
       if [ "${key:0:1}" = 4 ]; then bits="${opt_total4}"; fi
-      size=$((len < bits ? 0 : (len - bits > 32 ? 1 : 1 << (32 - (len - bits)))))
+      size="$((len < bits ? 0 : (len - bits > 32 ? 1 : 1 << (32 - (len - bits)))))"
       if [ "${len}" -lt "${bits}" ] || [ "${size}" -gt "$((limit - total))" ]; then
         fail "the IPv${key:0:1} networks of the list cover more addresses than a /${bits} (--max-total${key:0:1}), reached at ${text}"
         return
       fi
-      total=$((total + size))
+      total="$((total + size))"
     fi
     if [ "${opt_collapse}" -eq 1 ] && [ "${last:0:1}" = "${key:0:1}" ] && net_covers "${last}" "${key}"; then
       info "collapse: ${text} is covered by ${all_nets[${last}]}"
@@ -903,7 +903,7 @@ add_domain() {
       'pass internationalized names in A-label (xn--) form'
   fi
   if [ -z "${domain_seen[${domain}]+set}" ]; then domains+=("${domain}"); fi
-  domain_seen["${domain}"]=1
+  domain_seen["${domain}"]='1'
 }
 
 ###
@@ -940,13 +940,13 @@ opt_number() {
 parse_args() {
   local arg name value has_value
   while [ "$#" -gt 0 ]; do
-    arg="${1}" has_value=0
+    arg="${1}" has_value='0'
     shift
     case "${arg}" in
       --) domain_args+=("$@") && break ;;
-      --*=*) name="${arg%%=*}" value="${arg#*=}" has_value=1 ;;
+      --*=*) name="${arg%%=*}" value="${arg#*=}" has_value='1' ;;
       --*) name="${arg}" ;;
-      -[for]?*) name="${arg:0:2}" value="${arg:2}" has_value=1 ;;
+      -[for]?*) name="${arg:0:2}" value="${arg:2}" has_value='1' ;;
       -[!-]?*) name="${arg:0:2}" && set -- "-${arg:2}" "$@" ;;
       -?) name="${arg}" ;;
       *) domain_args+=("${arg}") && continue ;;
@@ -971,18 +971,18 @@ parse_args() {
         case "${value}" in [0-7][0-7][0-7] | [0-7][0-7][0-7][0-7]) ;; *) usage_error "invalid mode '${value}'" ;; esac
         opt_mode="${value}"
         ;;
-      -4 | --ipv4-only) opt_ipv4=1 opt_family=4 ;;
-      -6 | --ipv6-only) opt_ipv6=1 opt_family=6 ;;
-      --cidr) opt_cidr=1 ;;
-      --collapse) opt_collapse=1 ;;
-      --allow-non-global) opt_non_global=1 ;;
+      -4 | --ipv4-only) opt_ipv4='1' opt_family='4' ;;
+      -6 | --ipv6-only) opt_ipv6='1' opt_family='6' ;;
+      --cidr) opt_cidr='1' ;;
+      --collapse) opt_collapse='1' ;;
+      --allow-non-global) opt_non_global='1' ;;
       --min-prefix4) opt_number "${name}" "${value}" 0 32 && opt_min4="${value}" ;;
       --min-prefix6) opt_number "${name}" "${value}" 0 128 && opt_min6="${value}" ;;
       --max-total4) opt_number "${name}" "${value}" 0 32 && opt_total4="${value}" ;;
       --max-total6) opt_number "${name}" "${value}" 0 128 && opt_total6="${value}" ;;
       --min-entries) opt_number "${name}" "${value}" 0 999999999 && opt_min_entries="${value}" ;;
-      -k | --keep-going) opt_keep_going=1 ;;
-      --strict) opt_strict=1 ;;
+      -k | --keep-going) opt_keep_going='1' ;;
+      --strict) opt_strict='1' ;;
       -r | --resolver)
         if ! ipv4_parse "${value}" && ! ipv6_parse "${value}" && ! is_hostname "${value%.}"; then
           usage_error "invalid resolver '${value}': expected an IP address or a host name"
@@ -991,8 +991,8 @@ parse_args() {
         ;;
       --timeout) opt_number "${name}" "${value}" 1 999 && opt_timeout="${value}" ;;
       --tries) opt_number "${name}" "${value}" 1 99 && opt_tries="${value}" ;;
-      -q | --quiet) opt_quiet=1 ;;
-      -v | --verbose) opt_verbose=1 ;;
+      -q | --quiet) opt_quiet='1' ;;
+      -v | --verbose) opt_verbose='1' ;;
       -h | --help)
         print_help
         exit
@@ -1026,7 +1026,7 @@ cleanup() {
 # Arguments:
 #   $@ - Command-line arguments.
 main() {
-  local domain file range skipped=0
+  local domain file range skipped='0'
   trap cleanup EXIT
   trap 'exit 129' HUP
   trap 'exit 130' INT
@@ -1052,7 +1052,7 @@ main() {
     if ! eval_user_domain "${domain}"; then
       [ "${opt_keep_going}" -eq 1 ] || exit 1
       err "${domain}: skipped, it contributes nothing (--keep-going)"
-      skipped=$((skipped + 1))
+      skipped="$((skipped + 1))"
     fi
   done
   build_list || exit 1
