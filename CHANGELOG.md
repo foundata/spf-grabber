@@ -43,6 +43,8 @@ and the project adheres to
 - Improved documentation.
 - Lists that cover more addresses than `--max-total4` or `--max-total6` allow
   fail the run.
+- The script is `spf-grabber.sh` in the repository; it is still installed as
+  `spf-grabber`.
 
 ### Fixed
 

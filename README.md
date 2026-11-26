@@ -133,14 +133,14 @@ rejects.
 
 ## Installation<a id="installation"></a>
 
-`spf-grabber` is one file. Install `dig` with the package `bind9-dnsutils` on
-Debian and Ubuntu or `bind-utils` on Fedora, RHEL and derivatives, then copy the
-script into `PATH`:
+`spf-grabber` is one file, `spf-grabber.sh` in the repository. Install `dig`
+with the package `bind9-dnsutils` on Debian and Ubuntu or `bind-utils` on
+Fedora, RHEL and derivatives, then copy the script into `PATH` as `spf-grabber`:
 
 ```sh
 sudo apt-get install bind9-dnsutils # Debian, Ubuntu
 sudo dnf install bind-utils         # Fedora, RHEL and derivatives
-sudo install -m 0755 spf-grabber /usr/local/bin/spf-grabber
+sudo install -m 0755 spf-grabber.sh /usr/local/bin/spf-grabber
 ```
 
 

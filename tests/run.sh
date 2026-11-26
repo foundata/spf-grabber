@@ -20,7 +20,7 @@ exec </dev/null
 case "${BASH_SOURCE[0]}" in */*) TESTS_DIR="${BASH_SOURCE[0]%/*}" ;; *) TESTS_DIR='.' ;; esac
 TESTS_DIR="$(cd -- "${TESTS_DIR}" && pwd -P)" || exit 1
 readonly TESTS_DIR
-readonly TOOL="${TESTS_DIR%/*}/spf-grabber"
+readonly TOOL="${TESTS_DIR%/*}/spf-grabber.sh"
 WORK="$(mktemp -d "${TMPDIR:-/var/tmp}/spf-grabber-tests.XXXXXXXXXX")" || exit 1
 readonly WORK
 trap 'rm -rf -- "${WORK}"' EXIT
