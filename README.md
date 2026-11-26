@@ -133,15 +133,35 @@ rejects.
 
 ## Installation<a id="installation"></a>
 
-`spf-grabber` is one file, `spf-grabber.sh` in the repository. Install `dig`
-with the package `bind9-dnsutils` on Debian and Ubuntu or `bind-utils` on
-Fedora, RHEL and derivatives, then copy the script into `PATH` as `spf-grabber`:
+`spf-grabber` is one file, `spf-grabber.sh` in the repository, and is installed
+as `spf-grabber`. Install it from the latest release:
 
 ```sh
-sudo apt-get install bind9-dnsutils # Debian, Ubuntu
-sudo dnf install bind-utils         # Fedora, RHEL and derivatives
-sudo install -m 0755 spf-grabber.sh /usr/local/bin/spf-grabber
+# Install the dependencies: dig, plus curl and jq for the download below
+sudo apt-get install bind9-dnsutils curl jq # Debian, Ubuntu
+sudo dnf install bind-utils curl jq         # Fedora, RHEL and derivatives
+
+# Get the version number of the latest release
+version="$(curl -fsSL 'https://api.github.com/repos/foundata/spf-grabber/releases/latest' | jq -r '.tag_name' | sed -e 's/^v//')"
+printf '%s\n' "${version}"
+
+# Download into a private temporary directory
+tmp_dir="$(mktemp -d)"
+curl -fsSL -o "${tmp_dir}/spf-grabber" "https://raw.githubusercontent.com/foundata/spf-grabber/v${version}/spf-grabber.sh"
+
+# Check the content (you have just downloaded a file from the internet)
+cat "${tmp_dir}/spf-grabber"
+
+# Install it with owner and permissions, then remove the download
+sudo install -o root -g root -m 0755 "${tmp_dir}/spf-grabber" /usr/local/bin/spf-grabber
+rm -r -- "${tmp_dir}"
+
+/usr/local/bin/spf-grabber --version
 ```
+
+To update, run the same steps again. From a clone of the repository, install the
+checked-out revision with
+`sudo install -o root -g root -m 0755 spf-grabber.sh /usr/local/bin/spf-grabber`.
 
 
 ## Usage<a id="usage"></a>
