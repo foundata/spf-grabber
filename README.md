@@ -486,7 +486,7 @@ workflow.
 
 <!--REUSE-IgnoreStart-->
 <!-- should match SPDX-PackageSupplier -->
-Copyright (c) 2021, foundata GmbH <https://foundata.com>
+Copyright (c) 2021-2026, foundata GmbH <https://foundata.com>
 
 This project is licensed under the GNU General Public License v3.0 or later
 (SPDX-License-Identifier: `GPL-3.0-or-later`), see
