@@ -18,6 +18,9 @@ and the project adheres to
 
 - Expansion of the `%{o}` macro, the sender's domain, as the domain given on
   the command line.
+- Expansion of the `%{v}` macro: a term with it is evaluated once for IPv4
+  senders, with `in-addr`, and once for IPv6 senders, with `ip6`, and each
+  result and its lookups count for that family only.
 
 ### Changed
 
@@ -27,8 +30,8 @@ and the project adheres to
   as `-all` does when its qualifier is `-`, `~` or `?`. Since an `exists` that
   does not pass is looked up too, its void lookup counts, and a temporary DNS
   failure of that lookup ends the run with exit status 4.
-- The warning about more than two void lookups names the address family, such
-  as "for IPv6 senders", when only one family exceeds the limit.
+- The warnings about the DNS, void lookup and MX name limits name the address
+  family, such as "for IPv6 senders", when only one family exceeds the limit.
 
 ### Fixed
 

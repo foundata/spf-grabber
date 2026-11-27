@@ -188,6 +188,184 @@ expect_out '45.67.89.25' '81.2.69.25' '81.2.69.26' '81.2.69.27'
 expect_no_err 'concrete sender'
 end
 
+begin 'macros: a:%{v} is looked up once per address family, in-addr for IPv4 and ip6 for IPv6'
+zone <<'EOF'
+example.com TXT "v=spf1 a:%{v}.example.net mx:%{V}.example.org -all"
+in-addr.example.net A 45.67.89.4
+in-addr.example.net AAAA 2a0f:1234::4
+ip6.example.net A 81.2.69.6
+ip6.example.net AAAA 2a0f:1234::6
+in-addr.example.org MX 10 mx4.example.org.
+ip6.example.org MX 10 mx6.example.org.
+mx4.example.org A 45.67.89.25
+mx4.example.org AAAA 2a0f:1234::25
+mx6.example.org A 81.2.69.26
+mx6.example.org AAAA 2a0f:1234::26
+EOF
+run example.com
+expect_rc 0
+expect_out '45.67.89.4' '45.67.89.25' '2a0f:1234::6' '2a0f:1234::26'
+expect_no_err 'concrete sender'
+expect_queries 1 'in-addr.example.net. A'
+expect_queries 1 'ip6.example.net. AAAA'
+expect_queries 0 'in-addr.example.net. AAAA'
+expect_queries 0 'ip6.example.net. A'
+expect_queries 0 'mx4.example.org. AAAA'
+expect_queries 0 'mx6.example.org. A'
+end
+
+begin 'macros: include:%{v} keeps only the networks of the family that reads the target'
+zone <<'EOF'
+example.com TXT "v=spf1 include:%{v}._spf.example.net -all"
+in-addr._spf.example.net TXT "v=spf1 ip4:45.67.89.0/24 ip6:2a0f:1::/32 -all"
+ip6._spf.example.net TXT "v=spf1 ip4:81.2.69.0/24 ip6:2a0f:4321::/32 -all"
+EOF
+run -v example.com
+expect_rc 0
+expect_out '45.67.89.0/24' '2a0f:4321::/32'
+expect_err "example.com > include:in-addr._spf.example.net: 'ip6:2a0f:1::/32' skipped, only IPv4 senders reach it"
+expect_err "example.com > include:ip6._spf.example.net: 'ip4:81.2.69.0/24' skipped, only IPv6 senders reach it"
+end
+
+begin 'macros: a target read for one family through %{v} is read again for the other'
+zone <<'EOF'
+example.com TXT "v=spf1 include:%{v}._spf.example.net include:in-addr._spf.example.net include:ip6._spf.example.net -all"
+in-addr._spf.example.net TXT "v=spf1 ip4:45.67.89.0/24 ip6:2a0f:1::/32 -all"
+ip6._spf.example.net TXT "v=spf1 ip4:81.2.69.0/24 ip6:2a0f:4321::/32 -all"
+EOF
+run -v example.com
+expect_rc 0
+expect_out '45.67.89.0/24' '81.2.69.0/24' '2a0f:1::/32' '2a0f:4321::/32'
+expect_queries 1 'in-addr._spf.example.net. TXT'
+expect_err_count 2 'SPF record: v=spf1 ip4:45.67.89.0/24'
+end
+
+begin 'macros: redirect=%{v} reads one target per address family'
+zone <<'EOF'
+example.com TXT "v=spf1 redirect=%{v}._spf.example.net"
+in-addr._spf.example.net TXT "v=spf1 ip4:45.67.89.0/24 -all"
+ip6._spf.example.net TXT "v=spf1 ip6:2a0f:4321::/32 -all"
+EOF
+run example.com
+expect_rc 0
+expect_out '45.67.89.0/24' '2a0f:4321::/32'
+end
+
+begin 'macros: an exists:%{v} that matches one family ends the record for that family only'
+zone <<'EOF'
+example.com TXT "v=spf1 ip4:45.67.89.1 -exists:%{v}.block.example.net ip4:45.67.89.4 ip6:2a0f:1234::1 -all"
+ip6.block.example.net A 127.0.0.2
+EOF
+run -v example.com
+expect_rc 0
+expect_out '45.67.89.1' '45.67.89.4'
+expect_queries 1 'in-addr.block.example.net. A'
+expect_queries 1 'ip6.block.example.net. A'
+expect_err "'-exists:%{v}.block.example.net' matches every IPv6 sender and ends the record for them"
+expect_err "'ip6:2a0f:1234::1' skipped, only IPv4 senders reach it"
+end
+
+begin 'macros: an exists:%{v} that passes for one family authorizes every address of it and fails'
+zone <<'EOF'
+example.com TXT "v=spf1 ip4:45.67.89.1 exists:%{v}.allow.example.net -all"
+in-addr.allow.example.net A 127.0.0.2
+EOF
+run example.com
+expect_rc 1
+expect_err "'exists:%{v}.allow.example.net' authorizes every IPv4 address, which cannot be a list"
+end
+
+begin 'macros: the lookups behind %{v} count for their address family only'
+policy='v=spf1'
+for n in 1 2 3 4 5 6 7 8 9 10; do
+  policy+=" a:h${n}.example.net"
+  printf 'h%d.example.net A 45.67.89.%d\n' "${n}" "${n}" | zone
+done
+zone <<EOF
+example.com TXT "v=spf1 include:%{v}._spf.example.net -all"
+in-addr._spf.example.net TXT "${policy} -all"
+ip6._spf.example.net TXT "v=spf1 ip6:2a0f:4321::/32 -all"
+EOF
+run -v example.com
+expect_rc 0
+expect_err 'example.com > include:in-addr._spf.example.net: more than 10 DNS lookups for IPv4 senders (RFC 7208 section 4.6.4)'
+expect_err 'example.com: 11 network(s), 11 DNS lookup(s) for IPv4 senders, 1 for IPv6 senders'
+expect_no_err 'void lookups'
+run --strict example.com
+expect_rc 1
+expect_err 'more than 10 DNS lookups for IPv4 senders (RFC 7208 section 4.6.4), a permanent failure with --strict'
+end
+
+begin 'macros: void lookups behind %{v} count for their address family only'
+policy='v=spf1 a:%{v}.h1.example.net a:%{v}.h2.example.net a:%{v}.h3.example.net -all'
+record "${policy}"
+zone <<'EOF'
+ip6.h1.example.net AAAA 2a0f:1234::1
+ip6.h2.example.net AAAA 2a0f:1234::2
+ip6.h3.example.net AAAA 2a0f:1234::3
+EOF
+run example.com
+expect_rc 0
+expect_out '2a0f:1234::1' '2a0f:1234::2' '2a0f:1234::3'
+expect_err 'example.com: more than 2 void lookups for IPv4 senders (RFC 7208 section 4.6.4)'
+expect_err_count 1 'void lookups'
+end
+
+begin 'macros: after an exists ended one family, %{v} expands for the other only'
+zone <<'EOF'
+example.com TXT "v=spf1 -exists:%{v}.block.example.net a:%{v}.example.net -all"
+ip6.block.example.net A 127.0.0.2
+in-addr.example.net A 45.67.89.4
+ip6.example.net AAAA 2a0f:1234::6
+EOF
+run example.com
+expect_rc 0
+expect_out '45.67.89.4'
+expect_queries 1 'in-addr.example.net. A'
+expect_queries 0 'ip6.example.net. AAAA'
+end
+
+begin 'macros: a target read for both families serves a later %{v} term without a new read'
+zone <<'EOF'
+example.com TXT "v=spf1 include:in-addr._spf.example.net include:%{v}._spf.example.net -all"
+in-addr._spf.example.net TXT "v=spf1 a:h1.example.net a:h2.example.net ip4:45.67.89.0/24 ip6:2a0f:1::/32 -all"
+ip6._spf.example.net TXT "v=spf1 ip6:2a0f:4321::/32 -all"
+h1.example.net A 45.67.89.1
+h2.example.net A 45.67.89.2
+EOF
+run -v example.com
+expect_rc 0
+expect_out '45.67.89.0/24' '45.67.89.1' '45.67.89.2' '2a0f:1::/32' '2a0f:4321::/32'
+expect_err_count 1 'SPF record: v=spf1 a:h1.example.net'
+expect_err 'include:in-addr._spf.example.net: evaluated before, its 2 DNS lookup(s) count again'
+expect_err 'example.com: 5 network(s), 6 DNS lookup(s) for IPv4 senders, 4 for IPv6 senders'
+end
+
+begin 'macros: the MX name limit behind %{v} names its address family'
+record 'v=spf1 mx:%{v}.example.org -all'
+for n in 1 2 3 4 5 6 7 8 9 10 11; do
+  printf 'in-addr.example.org MX 10 mx%d.example.org.\nmx%d.example.org A 45.67.89.%d\n' "${n}" "${n}" "${n}" | zone
+done
+printf '%s\n' 'ip6.example.org MX 10 mx6.example.net.' 'mx6.example.net AAAA 2a0f:1234::6' | zone
+run example.com
+expect_rc 0
+expect_err "example.com: 'mx:%{v}.example.org' has more than 10 MX names for IPv4 senders (RFC 7208 section 4.6.4)"
+expect_err_count 1 'MX names'
+end
+
+begin 'macros: the hard cap of 100 lookups counts both families together'
+policy='v=spf1'
+for n in {1..55}; do policy+=" a:h${n}.example.net"; done
+zone <<EOF
+example.com TXT "v=spf1 include:%{v}._spf.example.net -all"
+in-addr._spf.example.net TXT "${policy} -all"
+ip6._spf.example.net TXT "${policy} -all"
+EOF
+run -q example.com
+expect_rc 1
+expect_err 'more than 100 DNS lookups'
+end
+
 begin 'macros: redirect=%{o} in the record of the domain given is a loop'
 record 'v=spf1 ip4:45.67.89.4 redirect=%{o}'
 run example.com

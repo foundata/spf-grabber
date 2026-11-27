@@ -279,13 +279,14 @@ dig_bin='' dig_pid='' tmp_file='' out_dir='' out_base=''
 domains=() domain_args=() domain_files=() result=() ng4=() ng6=()
 declare -A domain_seen=() all_nets=() dns_cache=() dns_void=()
 
-# State of the domain given by the user that is being evaluated
-u_domain='' u_lookups='0' u_void4='0' u_void6='0' u_mx_names='0'
-u_warn_lookups='0' u_warn_void4='0' u_warn_void6='0' u_warn_broader='0'
+# State of the domain given by the user that is being evaluated. u_fam holds
+# the address families that the term being evaluated applies to: 46, 4 or 6.
+u_domain='' u_fam='46' u_lookups='0' u_lookups4='0' u_lookups6='0' u_void4='0' u_void6='0' u_mx_names='0'
+u_warn_lookups4='0' u_warn_lookups6='0' u_warn_void4='0' u_warn_void6='0' u_warn_broader='0'
 declare -A u_nets=() u_stack=() u_done=()
 
 # Results of helper functions
-ret='' macro_out='' ip6=() dns_rr=() dns_isvoid='0'
+ret='' macro_out='' macro_v='0' ip6=() dns_rr=() dns_isvoid='0'
 net_key='' net_text='' net_len='0' net_cleared='0' net_nonglobal='0'
 t_kind='' t_pass='1' t_name='' t_addr='' t_len4='' t_len6='' t_end='0'
 
@@ -736,12 +737,14 @@ spf_macro_transform() {
 }
 
 ###
-# Expand the macros of a domain-spec (RFC 7208 section 7): %{d} and %{o} with
-# their transformers, %%, %_, %-. The sender's domain, %{o}, is taken to be
-# the domain given by the user.
+# Expand the macros of a domain-spec (RFC 7208 section 7): %{d}, %{o} and
+# %{v} with their transformers, %%, %_, %-. The sender's domain, %{o}, is taken
+# to be the domain given by the user. %{v} is in-addr for IPv4 senders and ip6
+# for IPv6 senders; while u_fam holds both families, it expands to in-addr.
 # Globals:
-#   u_domain - Read.
+#   u_domain, u_fam - Read.
 #   ret - Set to the expansion.
+#   macro_v - Set to 1 if the domain-spec holds %{v}, else 0.
 #   macro_out - Modified.
 # Arguments:
 #   $1 - Domain-spec.
@@ -751,7 +754,7 @@ spf_macro_transform() {
 #   error.
 spf_expand() {
   local rest="${1}" pct='%' status='0' spec='' tail='' digits='' value=''
-  ret=''
+  ret='' macro_v='0'
   while :; do
     ret+="${rest%%"${pct}"*}"
     [ "${rest}" != "${rest#*"${pct}"}" ] || return "${status}"
@@ -766,13 +769,19 @@ spf_expand() {
         case "${tail}" in [rR]*) tail="${tail:1}" ;; *) ;; esac
         case "${tail}" in *[!-.+,/_=]*) return 2 ;; *) ;; esac
         case "${spec}" in
-          [dDoO]*)
-            value="${2}"
-            case "${spec}" in [oO]*) value="${u_domain}" ;; *) ;; esac
+          [dDoOvV]*)
+            case "${spec}" in
+              [oO]*) value="${u_domain}" ;;
+              [vV]*)
+                macro_v='1' value='in-addr'
+                if [ "${u_fam}" = 6 ]; then value='ip6'; fi
+                ;;
+              *) value="${2}" ;;
+            esac
             spf_macro_transform "${value}" "${spec:1}" || return 2
             ret+="${macro_out}"
             ;;
-          [slihpvSLIHPV]*) status='1' ;;
+          [slihpSLIHP]*) status='1' ;;
           *) return 2 ;;
         esac
         ;;
@@ -802,7 +811,9 @@ spf_target_name() {
 ###
 # Expand a domain-spec and turn it into a query name.
 # Globals:
+#   u_domain, u_fam - Read.
 #   ret - Set to the name.
+#   macro_v - Set to 1 if the domain-spec holds %{v}, else 0.
 #   macro_out - Modified.
 # Arguments:
 #   $1 - Domain-spec.
@@ -824,7 +835,8 @@ spf_target() {
 #   t_pass - Set to 1 for the qualifier '+' or none, else 0.
 #   t_name, t_addr - Set to the domain-spec and the address.
 #   t_len4, t_len6 - Set to the prefix lengths; for ip6, t_len4 holds it.
-#   ret, macro_out, ip6, net_* - Modified by the checks.
+#   u_domain, u_fam - Read by the checks.
+#   ret, macro_out, macro_v, ip6, net_* - Modified by the checks.
 # Arguments:
 #   $1 - Term.
 # Returns:
@@ -869,36 +881,60 @@ spf_parse_term() {
 }
 
 ###
-# Count DNS lookups and void lookups of the domain given by the user, then
-# check the limits of RFC 7208 section 4.6.4, which warn or with --strict
-# fail, and the hard cap, which always fails.
+# Count DNS lookups and void lookups of the domain given by the user, for each
+# address family that u_fam holds, as an SPF check for a sender of that family
+# would count them, and the lookups of both families together for the hard
+# cap. Then check the limits of RFC 7208 section 4.6.4, which warn or with
+# --strict fail, and the hard cap, which always fails.
 # Globals:
-#   u_lookups, u_void4, u_void6, u_warn_lookups, u_warn_void4, u_warn_void6 -
-#     Modified.
-#   HARD_LOOKUPS, RFC_LOOKUPS, RFC_VOIDS - Read.
+#   u_lookups, u_lookups4, u_lookups6, u_void4, u_void6, u_warn_* - Modified.
+#   u_fam, HARD_LOOKUPS, RFC_LOOKUPS, RFC_VOIDS - Read.
 # Arguments:
 #   $1 - Context for messages.
-#   $2 - Additional DNS lookups.
-#   $3 - Additional void lookups, as an SPF check for IPv4 would count them.
-#   $4 - Additional void lookups, as an SPF check for IPv6 would count them.
+#   $2 - Additional DNS lookups for IPv4 senders.
+#   $3 - Additional DNS lookups for IPv6 senders.
+#   $4 - Additional void lookups for IPv4 senders.
+#   $5 - Additional void lookups for IPv6 senders.
 # Outputs:
-#   Writes a warning or an error to STDERR when a limit is exceeded; a void
-#   lookup warning names the address family when only one exceeds the limit.
+#   Writes a warning or an error to STDERR when a limit is exceeded; the
+#   warning names the address family when only one exceeds the limit.
 # Returns:
 #   1 on a permanent failure.
 spf_count() {
-  local over='' senders=''
-  u_lookups="$((u_lookups + ${2}))" u_void4="$((u_void4 + ${3}))" u_void6="$((u_void6 + ${4}))"
+  local over='' n4='0' n6='0'
+  case "${u_fam}" in *4*) n4="${2}" u_lookups4="$((u_lookups4 + ${2}))" u_void4="$((u_void4 + ${4}))" ;; *) ;; esac
+  case "${u_fam}" in *6*) n6="${3}" u_lookups6="$((u_lookups6 + ${3}))" u_void6="$((u_void6 + ${5}))" ;; *) ;; esac
+  # A term evaluated for both families at once is one lookup of the run.
+  u_lookups="$((u_lookups + (n4 > n6 ? n4 : n6)))"
   [ "${u_lookups}" -le "${HARD_LOOKUPS}" ] || fail "${1}: more than ${HARD_LOOKUPS} DNS lookups" || return
-  if [ "${u_lookups}" -gt "${RFC_LOOKUPS}" ] && [ "${u_warn_lookups}" -eq 0 ]; then
-    u_warn_lookups='1'
-    spf_limit "${1}" "more than ${RFC_LOOKUPS} DNS lookups" || return 1
-  fi
+  if [ "${u_lookups4}" -gt "${RFC_LOOKUPS}" ] && [ "${u_warn_lookups4}" -eq 0 ]; then u_warn_lookups4='1' over+='4'; fi
+  if [ "${u_lookups6}" -gt "${RFC_LOOKUPS}" ] && [ "${u_warn_lookups6}" -eq 0 ]; then u_warn_lookups6='1' over+='6'; fi
+  spf_exceeded "${1}" "more than ${RFC_LOOKUPS} DNS lookups" "${over}" || return 1
+  over=''
   if [ "${u_void4}" -gt "${RFC_VOIDS}" ] && [ "${u_warn_void4}" -eq 0 ]; then u_warn_void4='1' over+='4'; fi
   if [ "${u_void6}" -gt "${RFC_VOIDS}" ] && [ "${u_warn_void6}" -eq 0 ]; then u_warn_void6='1' over+='6'; fi
-  [ -n "${over}" ] || return 0
-  if [ "${#over}" -eq 1 ]; then senders=" for IPv${over} senders"; fi
-  spf_limit "${1}" "more than ${RFC_VOIDS} void lookups${senders}"
+  spf_exceeded "${1}" "more than ${RFC_VOIDS} void lookups" "${over}"
+}
+
+###
+# Report a limit that the senders of some address families exceed, naming the
+# family when it is only one.
+# Globals:
+#   opt_strict - Read by spf_limit.
+# Arguments:
+#   $1 - Context for messages.
+#   $2 - Violation.
+#   $3 - Families that exceed the limit now: '', 4, 6 or 46.
+# Outputs:
+#   Writes the warning or the error to STDERR.
+# Returns:
+#   1 with --strict.
+spf_exceeded() {
+  case "${3}" in
+    '') ;;
+    4 | 6) spf_limit "${1}" "${2} for IPv${3} senders" ;;
+    *) spf_limit "${1}" "${2}" ;;
+  esac
 }
 
 ###
@@ -974,7 +1010,7 @@ spf_add() {
 ###
 # Evaluate an a or mx mechanism that passes, from the t_* globals.
 # Globals:
-#   t_kind, t_len4, t_len6, RFC_MX_NAMES, HARD_MX_NAMES - Read.
+#   t_kind, t_len4, t_len6, u_fam, RFC_MX_NAMES, HARD_MX_NAMES - Read.
 #   u_mx_names - Modified.
 #   dns_rr, dns_isvoid, ret - Modified by the helpers it calls.
 # Arguments:
@@ -987,13 +1023,13 @@ spf_add() {
 #   1 on a permanent failure.
 spf_mech_addr() {
   local kind="${t_kind}" len4="${t_len4:-32}" len6="${t_len6:-128}" name="${2}"
-  local host='' rr='' family='' type='' len=''
+  local host='' rr='' family='' type='' len='' what=''
   local -a hosts=() answers=() void=()
   hosts=("${name}")
   if [ "${kind}" = 'mx' ]; then
     dns_query "${1}" "${name}" 'MX'
     answers=("${dns_rr[@]}") hosts=()
-    if [ "${dns_isvoid}" -eq 1 ]; then spf_count "${1}" 0 1 1 || return 1; fi
+    if [ "${dns_isvoid}" -eq 1 ]; then spf_count "${1}" 0 0 1 1 || return 1; fi
     for rr in "${answers[@]}"; do
       host="${rr#* }" host="${host%.}"
       # An empty exchange is a null MX (RFC 7505) and yields nothing.
@@ -1001,14 +1037,18 @@ spf_mech_addr() {
       if is_hostname "${host}"; then hosts+=("${host,,}"); else warn "${1}: '${3}': skipped exchange '${rr}'"; fi
     done
     if [ "${#hosts[@]}" -gt "${RFC_MX_NAMES}" ]; then
-      spf_limit "${1}" "'${3}' has more than ${RFC_MX_NAMES} MX names" || return 1
+      what=''
+      if [ "${#u_fam}" -eq 1 ]; then what=" for IPv${u_fam} senders"; fi
+      spf_limit "${1}" "'${3}' has more than ${RFC_MX_NAMES} MX names${what}" || return 1
     fi
-    # Each MX name costs two queries, so their total is capped like lookups.
+    # Each MX name costs a query per address family, so their total is capped.
     u_mx_names="$((u_mx_names + ${#hosts[@]}))"
     [ "${u_mx_names}" -le "${HARD_MX_NAMES}" ] || fail "${1}: more than ${HARD_MX_NAMES} MX names" || return
   fi
   for host in "${hosts[@]}"; do
+    void=([4]='0' [6]='0')
     for family in 4 6; do
+      case "${u_fam}" in *"${family}"*) ;; *) continue ;; esac
       type='A' len="${len4}"
       if [ "${family}" = 6 ]; then type='AAAA' len="${len6}"; fi
       dns_query "${1}" "${host}" "${type}"
@@ -1018,7 +1058,7 @@ spf_mech_addr() {
       done
     done
     # An SPF check queries one family, so each family counts on its own.
-    if [ "${kind}" = 'a' ]; then spf_count "${1}" 0 "${void[4]}" "${void[6]}" || return 1; fi
+    if [ "${kind}" = 'a' ]; then spf_count "${1}" 0 0 "${void[4]}" "${void[6]}" || return 1; fi
   done
 }
 
@@ -1027,8 +1067,9 @@ spf_mech_addr() {
 # section 5.7): the name has an A record for every sender or for none; it is
 # an A record also for IPv6 senders.
 # Globals:
+#   u_fam - Read.
 #   t_end - Set to 1 if the mechanism matches and does not pass, which ends the
-#           record.
+#           record for the families of u_fam.
 #   dns_rr, dns_isvoid - Modified by dns_query.
 #   u_lookups*, u_void*, u_warn_* - Modified by spf_count.
 # Arguments:
@@ -1041,23 +1082,27 @@ spf_mech_addr() {
 # Returns:
 #   1 on a permanent failure.
 spf_mech_exists() {
+  local family=''
   t_end='0'
+  if [ "${#u_fam}" -eq 1 ]; then family="IPv${u_fam} "; fi
   dns_query "${1}" "${2}" 'A'
   if [ "${dns_isvoid}" -eq 1 ]; then
-    info "${1}: '${3}' matches no sender"
-    spf_count "${1}" 0 1 1
+    info "${1}: '${3}' matches no ${family}sender"
+    spf_count "${1}" 0 0 1 1
     return
   fi
-  [ "${4}" -eq 0 ] || fail "${1}: '${3}' authorizes every address, which cannot be a list" || return
-  info "${1}: '${3}' matches every sender and ends the record"
+  [ "${4}" -eq 0 ] || fail "${1}: '${3}' authorizes every ${family}address, which cannot be a list" || return
+  info "${1}: '${3}' matches every ${family}sender and ends the record for them"
   t_end='1'
 }
 
 ###
-# Evaluate the policy of an include or redirect target.
+# Evaluate the policy of an include or redirect target for the families of
+# u_fam.
 # Globals:
 #   u_stack, u_done - Read and modified.
-#   u_domain, u_lookups, u_void4, u_void6, MAX_DEPTH - Read.
+#   u_fam - Read; restored after the evaluation of the target.
+#   u_domain, u_lookups4, u_lookups6, u_void4, u_void6, MAX_DEPTH - Read.
 #   ret - Modified by the helpers it calls.
 # Arguments:
 #   $1 - Recursion depth of the current domain.
@@ -1069,32 +1114,58 @@ spf_mech_exists() {
 # Returns:
 #   1 on a permanent failure.
 spf_descend() {
-  local sep=':' target="${4}" chain='' lookups='' void4='' void6=''
+  local sep=':' target="${4}" chain='' fam="${u_fam}" done_fam='' l4='' l6='' v4='' v6=''
   if [ "${3}" = 'redirect' ]; then sep='='; fi
   chain="${2} > ${3}${sep}${target}"
   [ -z "${u_stack[${target}]+set}" ] \
     || fail "${u_domain}${chain}: loop, ${target} is already being evaluated" || return
   [ "${1}" -lt "${MAX_DEPTH}" ] || fail "${u_domain}${chain}: recursion deeper than ${MAX_DEPTH} levels" || return
-  if [ -n "${u_done[${target}]+set}" ]; then
-    # Evaluated once, counted again, as an SPF check would query it again.
-    read -r lookups void4 void6 <<<"${u_done[${target}]}"
-    info "${u_domain}${chain}: evaluated before, its ${lookups} DNS lookup(s) count again"
-    spf_count "${u_domain}${chain}" "${lookups}" "${void4}" "${void6}"
+  if [ -n "${u_done[${target}]+set}" ]; then read -r done_fam l4 l6 v4 v6 <<<"${u_done[${target}]}"; fi
+  if [ -n "${done_fam}" ] && [ -z "${fam//["${done_fam}"]/}" ]; then
+    # Evaluated once for these families, counted again, as an SPF check would
+    # query it again.
+    lookups_text "${l4}" "${l6}"
+    info "${u_domain}${chain}: evaluated before, its ${ret} count again"
+    spf_count "${u_domain}${chain}" "${l4}" "${l6}" "${v4}" "${v6}"
     return
   fi
-  lookups="${u_lookups}" void4="${u_void4}" void6="${u_void6}"
+  l4="${u_lookups4}" l6="${u_lookups6}" v4="${u_void4}" v6="${u_void6}"
   u_stack["${target}"]='1'
   spf_eval "${target}" "$((${1} + 1))" "${chain}" || return 1
   unset "u_stack[${target}]"
-  u_done["${target}"]="$((u_lookups - lookups)) $((u_void4 - void4)) $((u_void6 - void6))"
+  u_fam="${fam}"
+  u_done["${target}"]="${fam} $((u_lookups4 - l4)) $((u_lookups6 - l6)) $((u_void4 - v4)) $((u_void6 - v6))"
+}
+
+###
+# Describe a number of DNS lookups for the families of u_fam.
+# Globals:
+#   u_fam - Read.
+#   ret - Set to the description.
+# Arguments:
+#   $1 - DNS lookups for IPv4 senders.
+#   $2 - DNS lookups for IPv6 senders.
+lookups_text() {
+  case "${u_fam}" in
+    4) ret="${1} DNS lookup(s)" ;;
+    6) ret="${2} DNS lookup(s)" ;;
+    *)
+      ret="${1} DNS lookup(s)"
+      if [ "${1}" -ne "${2}" ]; then ret+=" for IPv4 senders, ${2} for IPv6 senders"; fi
+      ;;
+  esac
 }
 
 ###
 # Evaluate the SPF policy of a domain: select its SPF record, check the syntax
-# of every term, then evaluate the mechanisms in order and the redirect.
+# of every term, then evaluate the mechanisms in order and the redirect, for
+# the address families of u_fam. A term whose name holds %{v} is evaluated once
+# per family. A mechanism that matches every sender of a family without
+# passing ends the record for that family.
 # Globals:
 #   u_domain - Read.
-#   dns_rr, dns_isvoid, ret, t_* - Modified by the helpers it calls.
+#   u_fam - Read; changed during the evaluation, restored by the caller.
+#   dns_rr, dns_isvoid, ret, macro_v, t_* - Modified by the helpers it calls.
 # Arguments:
 #   $1 - Domain whose record is evaluated (the current domain).
 #   $2 - Recursion depth.
@@ -1105,9 +1176,10 @@ spf_descend() {
 #   1 on a permanent failure.
 spf_eval() {
   local ctx="${u_domain}${3}" record='' count='0' rr='' term='' redirect='' nonpass=''
-  local -a terms=()
+  local fam="${u_fam}" kind='' pass='' family='' ended='' what=''
+  local -a terms=() fams=()
   dns_query "${ctx}" "${1}" 'TXT'
-  if [ "${dns_isvoid}" -eq 1 ] && [ "${2}" -gt 0 ]; then spf_count "${ctx}" 0 1 1 || return 1; fi
+  if [ "${dns_isvoid}" -eq 1 ] && [ "${2}" -gt 0 ]; then spf_count "${ctx}" 0 0 1 1 || return 1; fi
   for rr in "${dns_rr[@]}"; do
     txt_join "${rr}"
     case "${ret,,}" in 'v=spf1' | 'v=spf1 '*) record="${ret}" count="$((count + 1))" ;; *) ;; esac
@@ -1125,27 +1197,31 @@ spf_eval() {
   done
   for term in "${terms[@]:1}"; do
     spf_parse_term "${term}"
-    case "${t_kind}" in
+    kind="${t_kind}" pass="${t_pass}"
+    case "${kind}" in
       redirect | modifier) continue ;;
       all)
         # Ends the evaluation of this record; a redirect is ignored.
-        [ "${t_pass}" -eq 0 ] || fail "${ctx}: '${term}' authorizes every address, which cannot be a list"
+        what='every address'
+        if [ "${#fam}" -eq 1 ]; then what="every IPv${fam} address"; fi
+        [ "${pass}" -eq 0 ] || fail "${ctx}: '${term}' authorizes ${what}, which cannot be a list"
         return
         ;;
-      include | a | mx | ptr | exists) spf_count "${ctx}" 1 0 0 || return 1 ;;
+      include | a | mx | ptr | exists) spf_count "${ctx}" 1 1 0 0 || return 1 ;;
       *) ;;
     esac
     # A mechanism that does not pass is skipped without a DNS query, apart from
     # exists: when its name needs no concrete sender, it may end the record.
-    if [ "${t_pass}" -eq 0 ] && [ "${t_kind}" != 'exists' ]; then nonpass="${term}" && continue; fi
-    case "${t_kind}" in ptr | exists) ;; *) spf_warn_broader "${ctx}" "${nonpass}" "${term}" ;; esac
-    case "${t_kind}" in
+    if [ "${pass}" -eq 0 ] && [ "${kind}" != 'exists' ]; then nonpass="${term}" && continue; fi
+    case "${kind}" in ptr | exists) ;; *) spf_warn_broader "${ctx}" "${nonpass}" "${term}" ;; esac
+    fams=("${fam}")
+    case "${kind}" in
       a | mx | include | exists)
         spf_target "${t_name:-${1}}" "${1}"
         case "$?" in
-          0) ;;
+          0) if [ "${macro_v}" -eq 1 ] && [ "${#fam}" -eq 2 ]; then fams=(4 6); fi ;;
           1)
-            if [ "${t_pass}" -eq 0 ]; then nonpass="${term}" && continue; fi
+            if [ "${pass}" -eq 0 ]; then nonpass="${term}" && continue; fi
             warn "${ctx}: '${term}' needs a concrete sender for its macro, it adds nothing"
             continue
             ;;
@@ -1154,19 +1230,39 @@ spf_eval() {
         ;;
       *) ;;
     esac
-    case "${t_kind}" in
-      ip4 | ip6) spf_add "${ctx}" "${term}" "${t_kind#ip}" "${t_addr}" "${t_len4}" || return 1 ;;
-      a | mx) spf_mech_addr "${ctx}" "${ret}" "${term}" || return 1 ;;
-      include) spf_descend "${2}" "${3}" 'include' "${ret}" || return 1 ;;
-      exists)
-        spf_mech_exists "${ctx}" "${ret}" "${term}" "${t_pass}" || return 1
-        if [ "${t_end}" -eq 1 ]; then return 0; fi
-        ;;
-      *) warn "${ctx}: '${term}' cannot be enumerated, it adds nothing to the list" ;;
-    esac
+    ended=''
+    for family in "${fams[@]}"; do
+      if [ "${#fams[@]}" -gt 1 ]; then
+        # Expanded for this family; evaluating the other one changed t_* and ret.
+        u_fam="${family}"
+        spf_parse_term "${term}"
+        spf_target "${t_name}" "${1}" || fail "${ctx}: '${term}' names an invalid domain" || return
+      fi
+      case "${kind}" in
+        ip4 | ip6)
+          case "${fam}" in
+            *"${kind#ip}"*) spf_add "${ctx}" "${term}" "${kind#ip}" "${t_addr}" "${t_len4}" || return 1 ;;
+            *) info "${ctx}: '${term}' skipped, only IPv${fam} senders reach it" ;;
+          esac
+          ;;
+        a | mx) spf_mech_addr "${ctx}" "${ret}" "${term}" || return 1 ;;
+        include) spf_descend "${2}" "${3}" 'include' "${ret}" || return 1 ;;
+        exists)
+          spf_mech_exists "${ctx}" "${ret}" "${term}" "${pass}" || return 1
+          if [ "${t_end}" -eq 1 ]; then ended+="${family}"; fi
+          ;;
+        *) warn "${ctx}: '${term}' cannot be enumerated, it adds nothing to the list" ;;
+      esac
+    done
+    u_fam="${fam}"
+    if [ -n "${ended}" ]; then
+      fam="${fam//["${ended}"]/}"
+      [ -n "${fam}" ] || return 0
+      u_fam="${fam}"
+    fi
   done
   [ -n "${redirect}" ] || return 0
-  spf_count "${ctx}" 1 0 0 || return 1
+  spf_count "${ctx}" 1 1 0 0 || return 1
   spf_warn_broader "${ctx}" "${nonpass}" "redirect=${redirect}"
   spf_target "${redirect}" "${1}"
   case "$?" in
@@ -1174,7 +1270,15 @@ spf_eval() {
     1) warn "${ctx}: 'redirect=${redirect}' needs a concrete sender for its macro, it adds nothing" && return 0 ;;
     *) fail "${ctx}: 'redirect=${redirect}' names an invalid domain" || return ;;
   esac
-  spf_descend "${2}" "${3}" 'redirect' "${ret}"
+  fams=("${fam}")
+  if [ "${macro_v}" -eq 1 ] && [ "${#fam}" -eq 2 ]; then fams=(4 6); fi
+  for family in "${fams[@]}"; do
+    if [ "${#fams[@]}" -gt 1 ]; then
+      u_fam="${family}"
+      spf_target "${redirect}" "${1}" || fail "${ctx}: 'redirect=${redirect}' names an invalid domain" || return
+    fi
+    spf_descend "${2}" "${3}" 'redirect' "${ret}" || return 1
+  done
 }
 
 ###
@@ -1190,13 +1294,15 @@ spf_eval() {
 #   1 on a permanent failure of the policy.
 eval_user_domain() {
   local key=''
-  u_domain="${1}" u_lookups='0' u_void4='0' u_void6='0' u_mx_names='0'
-  u_warn_lookups='0' u_warn_void4='0' u_warn_void6='0' u_warn_broader='0'
+  u_domain="${1}" u_fam='46' u_lookups='0' u_lookups4='0' u_lookups6='0' u_void4='0' u_void6='0' u_mx_names='0'
+  u_warn_lookups4='0' u_warn_lookups6='0' u_warn_void4='0' u_warn_void6='0' u_warn_broader='0'
   u_nets=() u_stack=() u_done=()
   u_stack["${1}"]='1'
   spf_eval "${1}" 0 '' || return 1
   for key in "${!u_nets[@]}"; do all_nets["${key}"]="${u_nets[${key}]}"; done
-  info "${1}: ${#u_nets[@]} network(s), ${u_lookups} DNS lookup(s)"
+  u_fam='46'
+  lookups_text "${u_lookups4}" "${u_lookups6}"
+  info "${1}: ${#u_nets[@]} network(s), ${ret}"
 }
 
 ###

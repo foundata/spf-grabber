@@ -106,13 +106,15 @@ domain) with their transformers and delimiters, such as `%{d2}` or `%{or}`,
 their upper-case forms, and `%%`, `%_` and `%-` are expanded. `spf-grabber`
 takes the domain given on the command line as the sender's domain, so a policy
 that uses `%{o}` is read correctly when that is the domain senders use, not
-one of its include targets. A name that holds a macro that depends on a
-concrete sender, such as `%{i}`, `%{s}` or `%{l}`, makes `spf-grabber` warn and
-add nothing for that term. Invalid macro syntax, the macros `%{c}`, `%{r}` and
-`%{t}`, which only explanations may use, a name that does not expand to a valid
-host name, an invalid address or prefix length, and an empty name after a colon
-are syntax errors. Every term of a record is checked before the first one is
-evaluated, so a syntax error after `-all` also fails the domain.
+one of its include targets. `%{v}` is `in-addr` for IPv4 senders and `ip6` for
+IPv6 senders: a term with it is evaluated once for each family, and what it
+yields applies to that family only. A name that holds a macro that depends on
+a concrete sender, such as `%{i}`, `%{s}` or `%{l}`, makes `spf-grabber` warn
+and add nothing for that term. Invalid macro syntax, the macros `%{c}`, `%{r}`
+and `%{t}`, which only explanations may use, a name that does not expand to a
+valid host name, an invalid address or prefix length, and an empty name after a
+colon are syntax errors. Every term of a record is checked before the first one
+is evaluated, so a syntax error after `-all` also fails the domain.
 
 
 ### Limits<a id="limits"></a>
@@ -123,15 +125,17 @@ answer with NXDOMAIN or without a record of the requested type), and to 10 MX
 names per `mx`. `spf-grabber` counts them per domain given on the command line,
 across all includes and redirects. A term counts even when it is skipped for its
 qualifier or for a macro. A domain that is included twice is evaluated once and
-counted twice. Void lookups of `a` count separately for IPv4 and IPv6, because
-an SPF check queries only the family of the connecting address. The warning
-names the family when only one of them exceeds the limit.
+counted twice; when `%{v}` led to it for one family only, it is evaluated again
+for the other. Void lookups of `a`, and all lookups behind a term with `%{v}`,
+count separately for IPv4 and IPv6, because an SPF check queries only for the
+family of the connecting address. A warning names the family when only one of
+them exceeds a limit.
 
 A violation is a warning by default, because SPF checkers differ and mail from
 such senders often still arrives. With `--strict` it fails the domain.
 Independent of `--strict`, more than 100 lookups or more than 100 MX names for
-one domain, a recursion deeper than 20 levels and an include or redirect loop
-always fail the domain.
+one domain, counted for both families together, a recursion deeper than 20
+levels and an include or redirect loop always fail the domain.
 
 
 ### What cannot be listed<a id="not-listable"></a>
