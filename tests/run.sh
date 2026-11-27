@@ -101,6 +101,20 @@ run() {
 }
 
 ###
+# Run spf-grabber with standard error on /dev/full, where every write fails.
+# Globals:
+#   rc, out, err - Set to the exit status, standard output and an empty
+#                  standard error.
+# Arguments:
+#   $@ - Arguments for spf-grabber.
+run_full_stderr() {
+  "${TOOL}" "$@" >"${WORK}/stdout" 2>/dev/full
+  rc="$?"
+  slurp "${WORK}/stdout" && out="${ret}"
+  err=''
+}
+
+###
 # Assertions on the last run.
 # Arguments:
 #   expect_rc - $1: Expected exit status.

@@ -95,6 +95,21 @@ expect_err 'spf-grabber: info: example.com: example.com TXT: NOERROR, 1 record(s
   'spf-grabber: info: example.com > include:_spf.example.net: ip4:81.2.69.0/24: 81.2.69.0/24'
 end
 
+# 1.0.0 failed both runs: the last message's failed write became the status.
+begin '--verbose with an unwritable standard error still prints the list'
+simple_zone
+run_full_stderr -v example.com
+expect_rc 0
+expect_out '45.67.89.0/24' '2a0f:1234:5678::/48'
+end
+
+begin '--verbose with an unwritable standard error still writes --output'
+simple_zone
+run_full_stderr -v -o "${OUT_DIR}/list.txt" example.com
+expect_rc 0
+expect_file "${OUT_DIR}/list.txt" '45.67.89.0/24' '2a0f:1234:5678::/48'
+end
+
 begin 'every query name carries a trailing dot'
 zone <<'EOF'
 example.com TXT "v=spf1 a mx:example.net include:_spf.example.net -all"

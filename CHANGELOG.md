@@ -53,6 +53,8 @@ and the project adheres to
 - An answer without recursion counts as a temporary DNS failure instead of an
   empty answer.
 - At most 100 MX names are resolved per domain.
+- Warnings and `--verbose` lines no longer fail the run when standard error is
+  full or closed.
 
 
 ## [1.0.0] - 2021-09-30

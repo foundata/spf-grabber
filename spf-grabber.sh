@@ -65,14 +65,16 @@ t_kind='' t_pass='1' t_name='' t_addr='' t_len4='' t_len6=''
 #   $@ - Message.
 # Outputs:
 #   Writes the message to STDERR.
+# Returns:
+#   warn and info 0, also if STDERR cannot be written.
 err() { printf '%s: error: %s\n' "${PROG}" "$*" >&2; }
 fail() { err "$@" && return 1; }
 die() {
   err "${@:2}"
   exit "${1}"
 }
-warn() { if [ "${opt_quiet}" -eq 0 ]; then printf '%s: warning: %s\n' "${PROG}" "$*" >&2; fi; }
-info() { if [ "${opt_verbose}" -eq 1 ]; then printf '%s: info: %s\n' "${PROG}" "$*" >&2; fi; }
+warn() { if [ "${opt_quiet}" -eq 0 ]; then printf '%s: warning: %s\n' "${PROG}" "$*" >&2 || true; fi; }
+info() { if [ "${opt_verbose}" -eq 1 ]; then printf '%s: info: %s\n' "${PROG}" "$*" >&2 || true; fi; }
 
 ###
 # Report a usage error and exit with status 2.
