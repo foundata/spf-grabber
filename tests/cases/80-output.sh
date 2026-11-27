@@ -119,14 +119,43 @@ end
 begin '--output keeps the mode of an existing file unless --mode is given'
 simple_zone
 printf '%s\n' 'old' >"${OUT_DIR}/list.txt"
-"${REAL_CHMOD}" 0600 -- "${OUT_DIR}/list.txt"
+"${REAL_CHMOD}" 0604 -- "${OUT_DIR}/list.txt"
 run -o "${OUT_DIR}/list.txt" example.com
 expect_rc 0
-expect_mode "${OUT_DIR}/list.txt" 600
+expect_mode "${OUT_DIR}/list.txt" 604
 printf '%s\n' 'old' >"${OUT_DIR}/list.txt"
 run -o "${OUT_DIR}/list.txt" --mode=644 example.com
 expect_rc 0
 expect_mode "${OUT_DIR}/list.txt" 644
+end
+
+begin '--output updates a read-only file and keeps it read-only'
+simple_zone
+for mode in 444 440 400; do
+  printf '%s\n' 'old' >"${OUT_DIR}/list.txt"
+  "${REAL_CHMOD}" "0${mode}" -- "${OUT_DIR}/list.txt"
+  run -o "${OUT_DIR}/list.txt" example.com
+  expect_rc 0
+  expect_mode "${OUT_DIR}/list.txt" "${mode}"
+  expect_file "${OUT_DIR}/list.txt" '45.67.89.0/24' '2a0f:1234:5678::/48'
+  rm -f -- "${OUT_DIR}/list.txt"
+done
+end
+
+begin '--output keeps the group of an existing file, also with --mode'
+simple_zone
+printf '%s\n' 'old' >"${OUT_DIR}/list.txt"
+# Only a user in a second group can give the file another group.
+ids="$(id -G)" || ids=''
+read -r -a groups <<<"${ids}"
+group="${groups[0]}"
+if [ "${#groups[@]}" -gt 1 ]; then group="${groups[1]}"; fi
+chgrp -- "${group}" "${OUT_DIR}/list.txt"
+run -o "${OUT_DIR}/list.txt" --mode 0640 example.com
+expect_rc 0
+expect_mode "${OUT_DIR}/list.txt" 640
+now="$(stat -c %g -- "${OUT_DIR}/list.txt")"
+if [ "${now}" != "${group}" ]; then problem "the group changed to ${now}, expected ${group}"; fi
 end
 
 begin '--output writes an empty file for an empty list with --min-entries 0'
@@ -279,4 +308,11 @@ expect_rc 1
 expect_err "cannot write '${OUT_DIR}/.list.txt.full'"
 expect_file "${OUT_DIR}/list.txt" 'old'
 expect_files 'list.txt'
+# A new file gets no copy of an old one, so the content write itself fails.
+rm -f -- "${OUT_DIR}/list.txt"
+PATH="${WORK}/bin:${PATH}" run -o "${OUT_DIR}/list.txt" example.com
+expect_rc 1
+expect_err "cannot write '${OUT_DIR}/.list.txt.full'"
+expect_no_err 'printf'
+expect_files ''
 end

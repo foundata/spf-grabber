@@ -287,8 +287,9 @@ guards. It then writes the list to a temporary file in the directory of FILE,
 named `.FILE.` followed by random characters, sets its mode and renames it over
 FILE. A reader sees the old or the new list, never a partial one. When the list
 equals the content of FILE, the file stays untouched and keeps its modification
-time; only `--mode` is applied to it. Without `--mode`, a new list keeps the
-mode of the existing FILE, and its owner and group where the user may set them.
+time; only `--mode` is applied to it. A new list keeps the mode of the existing
+FILE unless `--mode` is given, and its owner and group where the user may set
+them, also with `--mode`.
 The temporary file is removed on every exit path, including `SIGHUP`, `SIGINT`
 and `SIGTERM`, but not `SIGKILL`. A missing or unwritable directory, a FILE
 that exists and is not a regular file, such as a symbolic link, and an
@@ -449,7 +450,8 @@ printf '%s\n' example.com example.org | spf-grabber --domains-file -
   who runs `spf-grabber` may set them, the owner and group of the existing
   file. Set-user-ID and set-group-ID bits stay only when root runs `spf-grabber`
   or `--mode` sets them; extended attributes and SELinux labels are not kept.
-  A new file, and with `--mode` every replacement, belongs to this user.
+  A new file, and with `--mode` an existing one that this user cannot read,
+  belongs to this user.
 
 
 ## Limitations<a id="limitations"></a>

@@ -1184,7 +1184,7 @@ build_list() {
 # Returns:
 #   1 if the list cannot be written.
 write_list() {
-  local content='' existing=''
+  local content='' existing='' restore=''
   if [ "${#result[@]}" -gt 0 ]; then printf -v content '%s\n' "${result[@]}"; fi
   if [ -z "${opt_output}" ]; then
     # Bash's own write error would come first, outside the message format
@@ -1201,15 +1201,26 @@ write_list() {
   fi
   tmp_file="$(mktemp -- "${out_dir}/.${out_base}.XXXXXXXXXX")" || tmp_file=''
   [ -n "${tmp_file}" ] || fail "cannot create a temporary file in '${out_dir}'" || return
-  # cp -p gives the temporary file the mode, and where allowed the owner and
-  # group, of the existing file before the new content replaces its content.
-  if [ -z "${opt_mode}" ] && [ -e "${opt_output}" ]; then
+  # cp -p gives the temporary file the mode, the ACLs and, where allowed, the
+  # owner and group of the existing file. u+w lets the new content in, also
+  # into a read-only file, and is taken back afterwards.
+  if [ -e "${opt_output}" ] && [ -r "${opt_output}" ]; then
+    # check_output ran before the DNS queries; the path may have changed since
+    if [ -L "${opt_output}" ] || [ ! -f "${opt_output}" ]; then
+      fail "the output '${opt_output}' is not a regular file" || return
+    fi
     cp -p -- "${opt_output}" "${tmp_file}" || fail "cannot write '${tmp_file}'" || return
+    if [ ! -w "${tmp_file}" ]; then
+      chmod u+w -- "${tmp_file}" || fail "cannot set the mode of '${tmp_file}'" || return
+      restore='u-w'
+    fi
   fi
-  # >| also replaces the file under an inherited noclobber
-  printf '%s' "${content}" >|"${tmp_file}" || fail "cannot write '${tmp_file}'" || return
+  # 2>/dev/null first: no error message of Bash's own; >| also under noclobber
+  printf '%s' "${content}" 2>/dev/null >|"${tmp_file}" || fail "cannot write '${tmp_file}'" || return
   if [ -n "${opt_mode}" ]; then
     chmod -- "${opt_mode}" "${tmp_file}"
+  elif [ -n "${restore}" ]; then
+    chmod "${restore}" -- "${tmp_file}"
   elif [ ! -e "${opt_output}" ]; then
     chmod -- 0644 "${tmp_file}"
   fi || fail "cannot set the mode of '${tmp_file}'" || return
@@ -1221,7 +1232,7 @@ write_list() {
 ###
 # Check the output file and its directory, before any DNS query.
 # Globals:
-#   opt_output - Read.
+#   opt_output, opt_mode - Read.
 #   out_dir, out_base - Set.
 # Arguments:
 #   None
