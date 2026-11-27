@@ -206,8 +206,23 @@ expect_no_err 'concrete sender'
 end
 
 begin 'macros: %{d0} is a syntax error'
-record 'v=spf1 a:%{d0}.example.net -all'
-run example.com
-expect_rc 1
-expect_err "syntax error in term 'a:%{d0}.example.net'"
+for digits in 0 00 000000; do
+  : >"${FAKE_DIG_ZONE}"
+  record "v=spf1 a:%{d${digits}}.example.net -all"
+  run example.com
+  expect_rc 1
+  expect_err "syntax error in term 'a:%{d${digits}}.example.net'"
+done
+end
+
+begin 'macros: any number of digits, leading zeros do not count'
+zone <<'EOF'
+mail.example.com TXT "v=spf1 a:x.%{d1000} a:y.%{d0002} a:z.%{d00000000000000000001} -all"
+x.mail.example.com A 81.2.69.144
+y.example.com A 81.2.69.145
+z.com A 81.2.69.146
+EOF
+run mail.example.com
+expect_rc 0
+expect_out '81.2.69.144' '81.2.69.145' '81.2.69.146'
 end

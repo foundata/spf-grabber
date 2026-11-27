@@ -710,8 +710,11 @@ spf_macro_d() {
   IFS="${delims}" read -r -a parts <<<"${1}"
   n="${#parts[@]}" keep="${n}"
   if [ -n "${digits}" ]; then
-    if [ "${#digits}" -gt 3 ] || [ "$((10#${digits}))" -eq 0 ]; then return 1; fi
-    if [ "$((10#${digits}))" -lt "${n}" ]; then keep="$((10#${digits}))"; fi
+    # Leading zeros do not count, zero is a syntax error, and more parts than
+    # there are means all of them (RFC 7208 section 7.3).
+    digits="${digits#"${digits%%[!0]*}"}"
+    [ -n "${digits}" ] || return 1
+    if [ "${#digits}" -le 3 ] && [ "$((10#${digits}))" -lt "${n}" ]; then keep="$((10#${digits}))"; fi
   fi
   for ((i = 0; i < n; i++)); do
     if [ "${reverse}" -eq 1 ]; then kept+=("${parts[n - 1 - i]}"); else kept+=("${parts[i]}"); fi
