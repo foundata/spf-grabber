@@ -371,7 +371,7 @@ deduplicated and sorted, IPv4 before IPv6.
                             permanent failures instead of warnings.
   -r, --resolver ADDRESS    Query this DNS server instead of the system
                             resolver.
-      --timeout SECONDS     Per-query timeout (default 5).
+      --timeout SECONDS     Timeout of each attempt of a query (default 5).
       --tries N             Attempts per query (default 3).
   -q, --quiet               Suppress warnings.
   -v, --verbose             Trace lookups and the origin of every network on

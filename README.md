@@ -65,7 +65,9 @@ The tool is a single Bash script. It follows `include` and `redirect`, resolves
 strings, checks every address and prefix length, and clears host bits. Only a
 complete list is written: a permanent failure of a policy, a guard violation or
 a temporary DNS failure leaves the existing output file as it is and ends with a
-non-zero exit status.
+non-zero exit status. With `--keep-going`, a domain whose policy fails
+permanently is skipped instead, and the list of the other domains is written
+(see [Exit status](#exit-status)).
 
 
 ## How spf-grabber reads SPF policies<a id="how-it-reads-spf"></a>
@@ -100,10 +102,12 @@ than the policy.
 
 The macros `%{d}` (the domain whose record is read) with its transformers and
 delimiters, such as `%{d2}` or `%{dr}`, and `%{D}`, `%%`, `%_` and `%-` are
-expanded. A name that holds any other macro, such as `%{i}` or `%{s}`, depends
-on a concrete sender: `spf-grabber` warns and adds nothing for that term. A name
-that does not expand to a valid host name, an invalid address or prefix length,
-or an empty name after a colon is a syntax error. Every term of a record is
+expanded. A name that holds a macro that depends on a concrete sender, such as
+`%{i}`, `%{s}` or `%{l}`, makes `spf-grabber` warn and add nothing for that
+term. Invalid macro syntax, the macros `%{c}`, `%{r}` and `%{t}`, which only
+explanations may use, a name that does not expand to a valid host name, an
+invalid address or prefix length, and an empty name after a colon are syntax
+errors. Every term of a record is
 checked before the first one is evaluated, so a syntax error after `-all` also
 fails the domain.
 
@@ -195,8 +199,9 @@ internationalized names in A-label form (`xn--`).
 
 ### Options<a id="options"></a>
 
-Long options accept `--name VALUE` and `--name=VALUE`, and `--` ends the
-options.
+Short options can be bundled, as in `-qk`, and take their value as the next
+argument or attached (`-o FILE`, `-oFILE`). Long options accept `--name VALUE`
+and `--name=VALUE`, and `--` ends the options.
 
 ```text
   -f, --domains-file FILE   Read more domains from FILE, one per line; blank
@@ -232,7 +237,7 @@ options.
                             permanent failures instead of warnings.
   -r, --resolver ADDRESS    Query this DNS server instead of the system
                             resolver.
-      --timeout SECONDS     Per-query timeout (default 5).
+      --timeout SECONDS     Timeout of each attempt of a query (default 5).
       --tries N             Attempts per query (default 3).
   -q, --quiet               Suppress warnings.
   -v, --verbose             Trace lookups and the origin of every network on
@@ -256,7 +261,9 @@ network covers count once. `--resolver` takes an IP address or a host name.
 
 Standard output carries the list and nothing else: one network per line, IPv4
 before IPv6, each family sorted numerically by address and then by prefix
-length, with a final newline. IPv6 networks are printed per RFC 5952. Every
+length, with a final newline. IPv6 networks are printed per RFC 5952, except
+that IPv4-mapped addresses stay hexadecimal, such as `::ffff:c000:280`, where
+the RFC recommends `::ffff:192.0.2.128`. Every
 network is reduced to its network address; `--verbose` reports where host bits
 were cleared. Networks outside global unicast space are dropped with a warning,
 unless `--allow-non-global` is given: for IPv4 `0.0.0.0/8`, `10.0.0.0/8`,
@@ -294,7 +301,7 @@ before any DNS query.
 | Status | Meaning |
 | ------ | ------- |
 | 0      | Success. The list was printed or written, or FILE already held it. |
-| 1      | A domain's policy failed permanently, or the result violates a guard such as `--min-entries`. Nothing was written. Problems with the output directory, a missing `dig` or `mktemp`, and an unusable `TMPDIR` also end with 1. |
+| 1      | A domain's policy failed permanently, or the result violates a guard such as `--min-entries`. Nothing was written. Problems with the output directory or the output file, a missing `dig` or `mktemp`, and an unusable `TMPDIR` also end with 1. |
 | 2      | Usage error. Nothing was queried or written. |
 | 3      | `--keep-going` skipped at least one domain. The list of the other domains was written. |
 | 4      | A DNS query failed temporarily: timeout, no reply, `SERVFAIL`, `REFUSED`, another response code, or an answer from a server that does not offer recursion. Nothing was written, also with `--keep-going`, so that an outage never shrinks a published list. |
