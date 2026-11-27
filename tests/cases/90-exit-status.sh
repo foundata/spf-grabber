@@ -110,6 +110,17 @@ expect_rc 0
 expect_file "${OUT_DIR}/list.txt" '45.67.89.0/24' '2a0f:1234:5678::/48'
 end
 
+begin 'a failed write to standard output is exit status 1 with one message'
+simple_zone
+"${TOOL}" example.com >/dev/full 2>"${WORK}/stderr"
+# shellcheck disable=SC2034 # read by expect_rc in tests/run.sh
+rc="$?"
+slurp "${WORK}/stderr" && err="${ret}"
+expect_rc 1
+expect_err 'spf-grabber: error: cannot write to standard output'
+expect_no_err 'printf'
+end
+
 begin 'every query name carries a trailing dot'
 zone <<'EOF'
 example.com TXT "v=spf1 a mx:example.net include:_spf.example.net -all"

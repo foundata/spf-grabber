@@ -153,6 +153,22 @@ expect_rc 1
 expect_err "cannot run '/nonexistent/dig'" 'bind9-dnsutils or bind-utils'
 end
 
+begin 'the usage hint names the command as it was run'
+ln -s -- "${TOOL}" "${WORK}/bin/spfg"
+"${WORK}/bin/spfg" --bogus >"${WORK}/stdout" 2>"${WORK}/stderr"
+# shellcheck disable=SC2034 # read by expect_rc in tests/run.sh
+rc="$?"
+slurp "${WORK}/stderr" && err="${ret}"
+expect_rc 2
+expect_err "spfg: error: unknown option '--bogus'; try 'spfg --help' for more information"
+end
+
+begin 'an unreadable standard input for -f - is a usage error that says so'
+run -f - <&-
+expect_rc 2
+expect_err 'cannot read the domains from standard input'
+end
+
 begin 'a dig name that starts with a dash is a missing executable'
 SPF_GRABBER_DIG='-p' run example.com
 expect_rc 1

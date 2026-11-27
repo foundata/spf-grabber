@@ -315,14 +315,13 @@ info() { if [ "${opt_verbose}" -eq 1 ]; then msg -i "info: $*"; fi; }
 
 ###
 # Report a usage error and exit with status 2.
-# Globals:
-#   PROG - Read.
 # Arguments:
 #   $@ - Message.
 # Outputs:
-#   Writes the message and a pointer to --help to STDERR.
+#   Writes the message and a pointer to --help to STDERR, both naming the
+#   command as it was run.
 usage_error() {
-  err "$*; try '${PROG} --help' for more information"
+  err "$*; try '${0##*/} --help' for more information"
   exit 2
 }
 
@@ -1171,7 +1170,8 @@ write_list() {
   local content='' existing=''
   if [ "${#result[@]}" -gt 0 ]; then printf -v content '%s\n' "${result[@]}"; fi
   if [ -z "${opt_output}" ]; then
-    printf '%s' "${content}" || fail 'cannot write to standard output' || return
+    # Bash's own write error would come first, outside the message format
+    printf '%s' "${content}" 2>/dev/null || fail 'cannot write to standard output' || return
     return 0
   fi
   # read returns 1 at the end of the file and 0 at a NUL byte.
@@ -1376,15 +1376,16 @@ parse_args() {
 # Returns:
 #   Exits with a status documented in the help text.
 main() {
-  local domain='' file='' range='' skipped='0'
+  local domain='' file='' path='' what='' range='' skipped='0'
   # shellcheck disable=SC2016 # expanded when the stack runs
   trap_stack push 'if [ -n "${tmp_file}" ]; then rm -f -- "${tmp_file}"; fi'
   parse_args "$@"
   for domain in "${domain_args[@]}"; do add_domain "${domain}"; done
   for file in "${domain_files[@]}"; do
-    if [ "${file}" = '-' ]; then file='/dev/stdin'; fi
-    if [ -d "${file}" ] || [ ! -r "${file}" ]; then usage_error "cannot read the domains file '${file}'"; fi
-    read_domain_lines <"${file}" || usage_error "cannot read the domains file '${file}'"
+    path="${file}" what="the domains file '${file}'"
+    if [ "${file}" = '-' ]; then path='/dev/stdin' what='the domains from standard input'; fi
+    if [ -d "${path}" ] || [ ! -r "${path}" ]; then usage_error "cannot read ${what}"; fi
+    read_domain_lines <"${path}" || usage_error "cannot read ${what}"
   done
   [ "${#domains[@]}" -gt 0 ] || usage_error 'no domain given'
   dig_bin="${SPF_GRABBER_DIG:-dig}"
