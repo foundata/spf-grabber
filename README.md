@@ -29,7 +29,7 @@ authorize, as a validated list for firewall aliases and allowlists.
   - [Domains from a file](#example-domains-file)
 - [Security notes](#security-notes)
 - [Limitations](#limitations)
-- [Running the tests](#tests)
+- [Contributing](#contributing)
 - [Licensing, copyright](#licensing-copyright)
   - [Trademarks](#trademarks)
 - [Author information](#author-information)
@@ -442,18 +442,10 @@ printf '%s\n' example.com example.org | spf-grabber --domains-file -
   form.
 
 
-## Running the tests<a id="tests"></a>
+## Contributing<a id="contributing"></a>
 
-The tests need Bash and GNU coreutils and no network: `tests/fake-dig` answers
-from zone fixtures in place of `dig`. Run them as a regular user, not as root:
-
-```sh
-bash tests/run.sh
-```
-
-The runner prints one line per test and a summary, and exits with status 1 if a
-test failed. It keeps its temporary files below `TMPDIR`, by default `/var/tmp`,
-and removes them at the end.
+See [`DEVELOPMENT.md`](./DEVELOPMENT.md) for the checks, the tests and the
+release workflow.
 
 
 ## Licensing, copyright<a id="licensing-copyright"></a>

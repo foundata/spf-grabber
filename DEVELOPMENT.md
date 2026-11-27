@@ -15,6 +15,7 @@ described in the [README](./README.md).
 - [Project structure](#project-structure)
 - [Development standards](#development-standards)
 - [Checks](#checks)
+  - [Tests](#tests)
 - [Releases](#releases)
   - [If something goes wrong](#releases-recovery)
 
@@ -58,30 +59,54 @@ Changes follow the foundata guides for
 that users notice gets an entry under `Unreleased` in
 [`CHANGELOG.md`](./CHANGELOG.md), in the same commit.
 
+spf-grabber stays one Bash script, although the shell guide suggests another
+language for logic of this size: it is one file that needs only Bash, coreutils
+and `dig`, with no runtime to install. It needs Bash rather than POSIX `sh` for
+arrays, associative arrays, extended globs and case conversion. It carries the
+guide's
+[boilerplate](https://foundata.com/en/guidelines/shell-scripting/#shell-boilerplate)
+in full, between the version markers; update that block only as the guide
+describes, in a commit of its own.
+
 
 ## Checks<a id="checks"></a>
 
 Run these from the repository root before every commit. Each one must exit with
 status 0:
 
-```sh
+```bash
 bash tests/run.sh
 
 files=(spf-grabber.sh tests/run.sh tests/fake-dig tests/cases/*.sh)
 bash -O extglob -n spf-grabber.sh
 shfmt --language-dialect bash --indent 2 --case-indent --binary-next-line --simplify --diff "${files[@]}"
-shellcheck --shell=bash --severity=style --exclude=SC2292 --exclude=SC3040 --exclude=SC3043 --enable=all "${files[@]}"
+shellcheck --shell=bash --severity=style --exclude=SC2292 --enable=all "${files[@]}"
 
 rumdl check --config .rumdl.toml --deny-config-warnings .
 reuse lint
 ```
 
-The `files` array needs Bash. `bash tests/run.sh` prints one line per test and a
-summary. It keeps its temporary files below `TMPDIR`, by default `/var/tmp`, and
-removes them at the end. Run it as a regular user, not as root.
+The `files` array needs Bash. To apply the formatting instead of showing it,
+replace `--diff` with `--write` in the `shfmt` line, and run `rumdl fmt` with
+the same options as `rumdl check`.
 
-To apply the formatting instead of showing it, replace `--diff` with `--write`
-in the `shfmt` line, and run `rumdl fmt` with the same options as `rumdl check`.
+
+### Tests<a id="tests"></a>
+
+The tests need Bash and GNU coreutils and no network: `tests/fake-dig` answers
+from zone fixtures in place of `dig`, with dig's output format and exit
+statuses. Run them as a regular user, not as root:
+
+```sh
+bash tests/run.sh
+```
+
+The runner prints one line per test and a summary, and exits with status 1 if a
+test failed. It runs the script through a link named `spf-grabber`, the name it
+is installed under, which its messages carry. It keeps its temporary files below
+`TMPDIR`, by default `/var/tmp`, and removes them at the end, also when a
+signal stops it. Each file in `tests/cases/` holds the cases of one area; the
+runner sources them in name order.
 
 
 ## Releases<a id="releases"></a>
