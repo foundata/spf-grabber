@@ -24,7 +24,8 @@ and the project adheres to
 - `--cidr` prints a prefix length for single addresses too.
 - Warnings when a policy exceeds the RFC 7208 processing limits; `--strict`
   turns them into failures.
-- `--keep-going` skips domains whose policy fails and then exits with status 3.
+- `--keep-going` skips domains whose policy fails permanently and then exits
+  with status 3.
 - A warning when the list may be broader than the policy.
 - `--resolver`, `--timeout` and `--tries` for the DNS queries.
 - `-4` and `-6` print one address family only.
@@ -32,24 +33,34 @@ and the project adheres to
   delimiters.
 - `SPF_GRABBER_DIG` names the `dig` executable to run.
 - `--collapse` drops networks that another listed network covers.
+- Short options can be bundled, such as `-qk`; options with a value accept
+  `-o FILE`, `-oFILE`, `--output FILE` and `--output=FILE`.
 - Messages are colored on a terminal; `NO_COLOR`, `TERM=dumb` or an unset
   `TERM` turns that off.
 
 ### Changed
 
-- Networks are validated and normalized, single addresses are printed without a
-  prefix length, and IPv4 networks come before IPv6 networks.
-- `+all`, networks shorter than `--min-prefix4` or `--min-prefix6` and lists
-  with fewer than `--min-entries` entries fail the run.
+- Networks are validated and normalized: host bits are cleared, single
+  addresses are printed without `/32` or `/128`, IPv4 networks come before IPv6
+  networks, and each family is sorted numerically instead of as text.
+- `all` and `+all`, networks shorter than `--min-prefix4` or `--min-prefix6` and
+  lists with fewer than `--min-entries` entries fail the run. The default of
+  `--min-entries` is 1, so an empty list fails too.
 - Networks outside global unicast space, including the documentation and
   benchmarking ranges, are dropped unless `--allow-non-global` is given.
-- Improved documentation.
 - Lists that cover more addresses than `--max-total4` or `--max-total6` allow
   fail the run.
+- A domain whose policy needs more than 100 DNS lookups or more than 100 MX
+  names fails, also without `--strict`. An include that is reached twice counts
+  twice.
+- A term with invalid macro syntax, with an expansion that is no host name, or
+  with `%{c}`, `%{r}` or `%{t}`, which only explanations may use, is a syntax
+  error and fails the domain. Version 1.0.0 warned and skipped such terms.
 - The script is `spf-grabber.sh` in the repository; it is still installed as
   `spf-grabber`.
 - Messages start with the name the command was run under, so `spf-grabber.sh`
   when run from the repository.
+- Improved documentation.
 
 ### Fixed
 
@@ -57,7 +68,6 @@ and the project adheres to
   and exits with status 4.
 - An answer without recursion counts as a temporary DNS failure instead of an
   empty answer.
-- At most 100 MX names are resolved per domain.
 - Warnings and `--verbose` lines no longer fail the run when standard error is
   full or closed.
 
