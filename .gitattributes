@@ -14,7 +14,6 @@
 # Repository mechanics are not inputs to the source distribution.
 .gitattributes export-ignore
 .gitignore export-ignore
-.releasing.toml export-ignore
 .rumdl.toml export-ignore
 
 # Contributor documentation; the archive is for using spf-grabber.
