@@ -503,8 +503,9 @@ printf '%s\n' example.com example.org | spf-grabber --domains-file -
   XFS and Btrfs, the name of FILE can have at most 243 bytes, because the name
   of its temporary file is 12 bytes longer.
 - The parser of the `dig` output is tested with captured output of BIND 9.18.
-- Only ASCII domain names are accepted; pass internationalized names in A-label
-  form.
+- Only ASCII domain names are accepted. Pass internationalized names in A-label
+  form, which `idn2` prints: `idn2 bücher.example` gives
+  `xn--bcher-kva.example`.
 
 
 ## Contributing<a id="contributing"></a>
