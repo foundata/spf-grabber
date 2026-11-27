@@ -45,7 +45,11 @@ for opt in --version -V; do
 done
 
 begin 'the version is held in one constant'
-rest="${script}" n='0'
+rest='' n='0'
+# The boilerplate's START and END markers carry the boilerplate's own version.
+while IFS= read -r line; do
+  case "${line}" in '# --- BOILERPLATE '*' ---') ;; *) rest+="${line}"$'\n' ;; esac
+done <<<"${script}"
 while [ "${rest}" != "${rest#*"${version}"}" ]; do
   before="${rest%%"${version}"*}" rest="${rest#*"${version}"}"
   # A digit or dot next to it makes it part of an address or another number.
