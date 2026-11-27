@@ -700,18 +700,19 @@ txt_join() {
 # failure ends the run in dns_query.
 
 ###
-# Expand the macro letter d with its transformers and delimiters (RFC 7208
-# section 7.3): split the domain at the delimiters, reverse the parts for 'r',
-# keep the given number of right-hand parts and join them with dots. Upper-case
-# D also URL-escapes, which changes no character of a host name.
+# Apply the transformers and delimiters of a macro to its value (RFC 7208
+# section 7.3): split the value at the delimiters, reverse the parts for 'r',
+# keep the given number of right-hand parts and join them with dots. An
+# upper-case macro letter also URL-escapes, which changes no character of a
+# host name.
 # Globals:
 #   macro_out - Set to the expansion.
 # Arguments:
-#   $1 - Domain.
+#   $1 - Value, such as a domain.
 #   $2 - Transformers and delimiters, for example '', '2', 'r' or '1r-'.
 # Returns:
 #   0 if expanded, 1 on a syntax error.
-spf_macro_d() {
+spf_macro_transform() {
   local spec="${2}" digits='' keep='' reverse='0' delims='.' i='' n=''
   local -a parts=() kept=()
   digits="${spec%%[!0-9]*}" spec="${spec:${#digits}}"
@@ -735,9 +736,11 @@ spf_macro_d() {
 }
 
 ###
-# Expand the macros of a domain-spec (RFC 7208 section 7): %{d} with its
-# transformers, %%, %_, %-.
+# Expand the macros of a domain-spec (RFC 7208 section 7): %{d} and %{o} with
+# their transformers, %%, %_, %-. The sender's domain, %{o}, is taken to be
+# the domain given by the user.
 # Globals:
+#   u_domain - Read.
 #   ret - Set to the expansion.
 #   macro_out - Modified.
 # Arguments:
@@ -747,7 +750,7 @@ spf_macro_d() {
 #   0 if expanded, 1 if another macro needs a concrete sender, 2 on a syntax
 #   error.
 spf_expand() {
-  local rest="${1}" pct='%' status='0' spec='' tail='' digits=''
+  local rest="${1}" pct='%' status='0' spec='' tail='' digits='' value=''
   ret=''
   while :; do
     ret+="${rest%%"${pct}"*}"
@@ -763,11 +766,13 @@ spf_expand() {
         case "${tail}" in [rR]*) tail="${tail:1}" ;; *) ;; esac
         case "${tail}" in *[!-.+,/_=]*) return 2 ;; *) ;; esac
         case "${spec}" in
-          [dD]*)
-            spf_macro_d "${2}" "${spec:1}" || return 2
+          [dDoO]*)
+            value="${2}"
+            case "${spec}" in [oO]*) value="${u_domain}" ;; *) ;; esac
+            spf_macro_transform "${value}" "${spec:1}" || return 2
             ret+="${macro_out}"
             ;;
-          [slodiphvSLODIPHV]*) status='1' ;;
+          [slihpvSLIHPV]*) status='1' ;;
           *) return 2 ;;
         esac
         ;;

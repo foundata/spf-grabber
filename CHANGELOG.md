@@ -14,6 +14,11 @@ and the project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- Expansion of the `%{o}` macro, the sender's domain, as the domain given on
+  the command line.
+
 ### Changed
 
 - The warning about more than two void lookups names the address family, such

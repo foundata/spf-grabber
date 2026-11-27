@@ -162,7 +162,7 @@ for spec in 'x%%y.example.com' 'x%_y.example.com' 'x%-y.example.com'; do
 done
 
 for term in 'include:%{l}._spf.example.net' 'a:%{s}' 'mx:%{h}.example.net' 'include:%{ir}.%{v}._spf.%{d2}' \
-  'a:%{H}' 'redirect=%{o}' 'mx:%{p}' 'include:%{lr-}.example.net'; do
+  'a:%{H}' 'redirect=%{l}.%{o}' 'mx:%{p}' 'include:%{lr-}.example.net'; do
   begin "macros: '${term}' needs a concrete sender, warns and adds nothing"
   record "v=spf1 ip4:45.67.89.4 ${term}"
   run example.com
@@ -172,6 +172,28 @@ for term in 'include:%{l}._spf.example.net' 'a:%{s}' 'mx:%{h}.example.net' 'incl
   expect_query_count 1
   end
 done
+
+begin 'macros: %{o} expands to the domain given on the command line, also in an include'
+zone <<'EOF'
+example.com TXT "v=spf1 include:_spf.example.net -all"
+_spf.example.net TXT "v=spf1 a:mail.%{o} a:%{d}.%{o1} a:%{or}.example.net a:x.%{O} -all"
+mail.example.com A 45.67.89.25
+_spf.example.net.com A 81.2.69.25
+com.example.example.net A 81.2.69.26
+x.example.com A 81.2.69.27
+EOF
+run example.com
+expect_rc 0
+expect_out '45.67.89.25' '81.2.69.25' '81.2.69.26' '81.2.69.27'
+expect_no_err 'concrete sender'
+end
+
+begin 'macros: redirect=%{o} in the record of the domain given is a loop'
+record 'v=spf1 ip4:45.67.89.4 redirect=%{o}'
+run example.com
+expect_rc 1
+expect_err 'example.com > redirect=example.com: loop, example.com is already being evaluated'
+end
 
 for term in 'a:%x.example.com' 'a:%{x}.example.com' 'a:%{d' 'include:%{c}.example.com' 'a:%' 'exists:%{i'; do
   begin "macros: '${term}' is a syntax error"

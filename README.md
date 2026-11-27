@@ -100,16 +100,18 @@ than the policy.
 | `exp=...` and other `name=value` modifiers | Ignored.              |
 | Anything else                              | Fails the domain with a syntax error that quotes the term. |
 
-The macros `%{d}` (the domain whose record is read) with its transformers and
-delimiters, such as `%{d2}` or `%{dr}`, and `%{D}`, `%%`, `%_` and `%-` are
-expanded. A name that holds a macro that depends on a concrete sender, such as
-`%{i}`, `%{s}` or `%{l}`, makes `spf-grabber` warn and add nothing for that
-term. Invalid macro syntax, the macros `%{c}`, `%{r}` and `%{t}`, which only
-explanations may use, a name that does not expand to a valid host name, an
-invalid address or prefix length, and an empty name after a colon are syntax
-errors. Every term of a record is
-checked before the first one is evaluated, so a syntax error after `-all` also
-fails the domain.
+The macros `%{d}` (the domain whose record is read) and `%{o}` (the sender's
+domain) with their transformers and delimiters, such as `%{d2}` or `%{or}`,
+their upper-case forms, and `%%`, `%_` and `%-` are expanded. `spf-grabber`
+takes the domain given on the command line as the sender's domain, so a policy
+that uses `%{o}` is read correctly when that is the domain senders use, not
+one of its include targets. A name that holds a macro that depends on a
+concrete sender, such as `%{i}`, `%{s}` or `%{l}`, makes `spf-grabber` warn and
+add nothing for that term. Invalid macro syntax, the macros `%{c}`, `%{r}` and
+`%{t}`, which only explanations may use, a name that does not expand to a valid
+host name, an invalid address or prefix length, and an empty name after a colon
+are syntax errors. Every term of a record is checked before the first one is
+evaluated, so a syntax error after `-all` also fails the domain.
 
 
 ### Limits<a id="limits"></a>
