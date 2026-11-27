@@ -142,11 +142,23 @@ levels and an include or redirect loop always fail the domain.
 
 ### What cannot be listed<a id="not-listable"></a>
 
-The result of `ptr` and of a term with a macro such as `%{i}` depends on the
-address or the sender of a particular connection. No finite list can represent
-them, so their senders are missing from the list. Exclusions with `-`, `~` or
-`?` cannot be represented either; the list then holds addresses that the policy
-rejects.
+An SPF check answers for one connection. `ptr` and the macros `%{i}` (the
+connecting address), `%{p}` (its validated host name), `%{h}` (the HELO name),
+`%{s}` and `%{l}` (the sender address and its local part) make a term ask DNS
+about that one connection. `exists:%{i}._spf.example.net`, for example, asks
+whether the name `45.67.89.4._spf.example.net` exists when `45.67.89.4`
+connects, and `ptr` asks for the host name of the connecting address. DNS
+answers such a question for a given address, but it cannot list every address
+for which the answer is yes, because it offers no general way to list the names
+of a zone. Some mail providers publish their policies in this form on purpose,
+so that their addresses cannot be collected.
+
+No tool can turn these terms into a list. `spf-grabber` warns and adds nothing
+for them, so their senders are missing from the list. With `--strict`, such a
+term fails the domain instead.
+
+Exclusions with `-`, `~` or `?` cannot be represented either; the list then
+holds addresses that the policy rejects.
 
 
 ## Requirements<a id="requirements"></a>
@@ -471,8 +483,10 @@ printf '%s\n' example.com example.org | spf-grabber --domains-file -
 
 - Exclusions with `-`, `~` and `?` cannot be represented, so the list may hold
   addresses that the policy rejects. `spf-grabber` warns when this can happen.
-- Senders that a policy authorizes through `ptr` or a macro that needs a
-  concrete sender are missing from the list.
+- Senders that a policy authorizes through `ptr` or through a macro that depends
+  on the connection, such as `%{i}`, are missing from the list, because DNS
+  cannot enumerate them (see [What cannot be listed](#not-listable)). With
+  `--strict`, such a policy fails the domain instead.
 - The list reflects the DNS at the time of the run. Run it regularly, because
   the addresses behind `a`, `mx` and `include` change.
 - The list reflects the DNS view of the resolver. A resolver that serves an
