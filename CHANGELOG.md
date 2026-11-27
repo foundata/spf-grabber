@@ -41,6 +41,9 @@ and the project adheres to
 - With `--output`, the temporary file is created for the write and removed
   again right after the check before the DNS queries, so a `SIGKILL` during the
   queries no longer leaves it next to the output file.
+- The warning that the list may be broader than the policy no longer appears
+  when the exclusion can only match senders of the other address family, such
+  as `-ip6:...` before `ip4:...`.
 
 
 ## [2.0.0] - 2026-11-27

@@ -982,19 +982,26 @@ spf_unlisted() {
 
 ###
 # Warn once per domain given by the user when a mechanism that does not pass
-# precedes one that adds networks: the list may then be broader than the policy.
+# precedes one that adds networks of the same address family: the list may then
+# be broader than the policy.
 # Globals:
 #   u_warn_broader - Set once warned.
 # Arguments:
 #   $1 - Context for messages.
-#   $2 - Preceding mechanism that does not pass, or empty.
-#   $3 - Term that adds networks.
+#   $2 - Last preceding mechanism that does not pass and can match IPv4
+#        senders, or empty.
+#   $3 - The same for IPv6 senders.
+#   $4 - Families that the term adding networks applies to.
+#   $5 - Term that adds networks.
 # Outputs:
 #   Writes the warning to STDERR.
 spf_warn_broader() {
-  if [ -n "${2}" ] && [ "${u_warn_broader}" -eq 0 ]; then
+  local prev=''
+  case "${4}" in *4*) prev="${2}" ;; *) ;; esac
+  case "${4}" in *6*) prev="${prev:-${3}}" ;; *) ;; esac
+  if [ -n "${prev}" ] && [ "${u_warn_broader}" -eq 0 ]; then
     u_warn_broader='1'
-    warn "${1}: '${2}' precedes '${3}': the list may be broader than the policy," \
+    warn "${1}: '${prev}' precedes '${5}': the list may be broader than the policy," \
       'because an exclusion cannot be expressed in a flat list'
   fi
 }
@@ -1198,8 +1205,8 @@ lookups_text() {
 # Returns:
 #   1 on a permanent failure.
 spf_eval() {
-  local ctx="${u_domain}${3}" record='' count='0' rr='' term='' redirect='' nonpass=''
-  local fam="${u_fam}" kind='' pass='' family='' ended='' what=''
+  local ctx="${u_domain}${3}" record='' count='0' rr='' term='' redirect='' nonpass4='' nonpass6=''
+  local fam="${u_fam}" kind='' pass='' family='' ended='' what='' match=''
   local -a terms=() fams=()
   dns_query "${ctx}" "${1}" 'TXT'
   if [ "${dns_isvoid}" -eq 1 ] && [ "${2}" -gt 0 ]; then spf_count "${ctx}" 0 0 1 1 || return 1; fi
@@ -1233,10 +1240,17 @@ spf_eval() {
       include | a | mx | ptr | exists) spf_count "${ctx}" 1 1 0 0 || return 1 ;;
       *) ;;
     esac
+    # The families whose senders the term can match: ip4 and ip6 match one.
+    match="${fam}"
+    case "${kind}" in ip4 | ip6) match="${fam//[!"${kind#ip}"]/}" ;; *) ;; esac
     # A mechanism that does not pass is skipped without a DNS query, apart from
     # exists: when its name needs no concrete sender, it may end the record.
-    if [ "${pass}" -eq 0 ] && [ "${kind}" != 'exists' ]; then nonpass="${term}" && continue; fi
-    case "${kind}" in ptr | exists) ;; *) spf_warn_broader "${ctx}" "${nonpass}" "${term}" ;; esac
+    if [ "${pass}" -eq 0 ] && [ "${kind}" != 'exists' ]; then
+      case "${match}" in *4*) nonpass4="${term}" ;; *) ;; esac
+      case "${match}" in *6*) nonpass6="${term}" ;; *) ;; esac
+      continue
+    fi
+    case "${kind}" in ptr | exists) ;; *) spf_warn_broader "${ctx}" "${nonpass4}" "${nonpass6}" "${match}" "${term}" ;; esac
     fams=("${fam}")
     case "${kind}" in
       a | mx | include | exists)
@@ -1244,7 +1258,11 @@ spf_eval() {
         case "$?" in
           0) if [ "${macro_v}" -eq 1 ] && [ "${#fam}" -eq 2 ]; then fams=(4 6); fi ;;
           1)
-            if [ "${pass}" -eq 0 ]; then nonpass="${term}" && continue; fi
+            if [ "${pass}" -eq 0 ]; then
+              case "${fam}" in *4*) nonpass4="${term}" ;; *) ;; esac
+              case "${fam}" in *6*) nonpass6="${term}" ;; *) ;; esac
+              continue
+            fi
             spf_unlisted "${ctx}" "${term}" 'needs a concrete sender for its macro' || return 1
             continue
             ;;
@@ -1263,10 +1281,11 @@ spf_eval() {
       fi
       case "${kind}" in
         ip4 | ip6)
-          case "${fam}" in
-            *"${kind#ip}"*) spf_add "${ctx}" "${term}" "${kind#ip}" "${t_addr}" "${t_len4}" || return 1 ;;
-            *) info "${ctx}: '${term}' skipped, only IPv${fam} senders reach it" ;;
-          esac
+          if [ -n "${match}" ]; then
+            spf_add "${ctx}" "${term}" "${kind#ip}" "${t_addr}" "${t_len4}" || return 1
+          else
+            info "${ctx}: '${term}' skipped, only IPv${fam} senders reach it"
+          fi
           ;;
         a | mx) spf_mech_addr "${ctx}" "${ret}" "${term}" || return 1 ;;
         include) spf_descend "${2}" "${3}" 'include' "${ret}" || return 1 ;;
@@ -1286,7 +1305,7 @@ spf_eval() {
   done
   [ -n "${redirect}" ] || return 0
   spf_count "${ctx}" 1 1 0 0 || return 1
-  spf_warn_broader "${ctx}" "${nonpass}" "redirect=${redirect}"
+  spf_warn_broader "${ctx}" "${nonpass4}" "${nonpass6}" "${fam}" "redirect=${redirect}"
   spf_target "${redirect}" "${1}"
   case "$?" in
     0) ;;

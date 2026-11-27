@@ -142,6 +142,27 @@ expect_out '45.67.89.4'
 expect_no_err 'broader'
 end
 
+begin 'defect 4: an exclusion of the other address family does not warn'
+record 'v=spf1 -ip6:2a0f:1234::/32 ip4:45.67.89.4 -all'
+run example.com
+expect_rc 0
+expect_out '45.67.89.4'
+expect_no_err 'broader'
+: >"${FAKE_DIG_ZONE}"
+record 'v=spf1 -ip4:45.67.89.5 ip6:2a0f:4321::/32 -all'
+run example.com
+expect_rc 0
+expect_out '2a0f:4321::/32'
+expect_no_err 'broader'
+end
+
+begin 'defect 4: an exclusion warns before a term of its address family'
+record 'v=spf1 -ip6:2a0f:1234::1 ip4:45.67.89.4 ip6:2a0f:1234::/32 -all'
+run example.com
+expect_rc 0
+expect_err "'-ip6:2a0f:1234::1' precedes 'ip6:2a0f:1234::/32': the list may be broader than the policy"
+end
+
 begin 'defect 4: an exclusion before a redirect warns'
 zone <<'EOF'
 example.com TXT "v=spf1 -ip4:45.67.89.5 redirect=_spf.example.net"
