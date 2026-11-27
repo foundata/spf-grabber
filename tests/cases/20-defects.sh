@@ -119,59 +119,228 @@ record 'v=spf1 -ip4:45.67.89.1 ~ip4:45.67.89.2 ?ip4:45.67.89.3 +ip4:45.67.89.4 i
 run example.com
 expect_rc 0
 expect_out '45.67.89.4' '45.67.89.5'
-expect_err_count 1 'the list may be broader than the policy'
-expect_err "'?ip4:45.67.89.3' precedes '+ip4:45.67.89.4'"
-end
-
-begin 'defect 4: mechanisms that do not pass make no DNS query, apart from exists'
-policy='v=spf1 -a:host.example.net ~mx:mail.example.net ?include:_spf.example.org -exists:x.example.org'
-policy+=' -ptr ip4:45.67.89.4 -all'
-record "${policy}"
-run example.com
-expect_rc 0
-expect_out '45.67.89.4'
-expect_queries 1 'x.example.org. A'
-expect_query_count 2
-end
-
-begin 'defect 4: no broader-list warning when exclusions only follow'
-record 'v=spf1 ip4:45.67.89.4 -ip4:45.67.89.5 ~a -all'
-run example.com
-expect_rc 0
-expect_out '45.67.89.4'
 expect_no_err 'broader'
 end
 
-begin 'defect 4: an exclusion of the other address family does not warn'
-record 'v=spf1 -ip6:2a0f:1234::/32 ip4:45.67.89.4 -all'
-run example.com
+begin 'defect 4: the first mechanism that matches decides, an exclusion splits a later network'
+record 'v=spf1 -ip4:45.67.89.5 ip4:45.67.89.0/29 ip4:45.67.89.5 -all'
+run -v example.com
 expect_rc 0
-expect_out '45.67.89.4'
-expect_no_err 'broader'
-: >"${FAKE_DIG_ZONE}"
-record 'v=spf1 -ip4:45.67.89.5 ip6:2a0f:4321::/32 -all'
-run example.com
-expect_rc 0
-expect_out '2a0f:4321::/32'
+expect_out '45.67.89.0/30' '45.67.89.4' '45.67.89.6/31'
+expect_err "'ip4:45.67.89.0/29': 45.67.89.0/29 without the earlier exclusions is 45.67.89.0/30 45.67.89.6/31 45.67.89.4/32"
+expect_err "'ip4:45.67.89.5': 45.67.89.5/32 lies inside an earlier exclusion"
 expect_no_err 'broader'
 end
 
-begin 'defect 4: an exclusion warns before a term of its address family'
-record 'v=spf1 -ip6:2a0f:1234::1 ip4:45.67.89.4 ip6:2a0f:1234::/32 -all'
+begin 'defect 4: a network inside an earlier exclusion is dropped, others stay'
+record 'v=spf1 ~ip4:45.67.89.0/24 ?ip6:2a0f:1234::/33 ip4:45.67.89.4 ip4:81.2.69.0/24 ip6:2a0f:1234::/32 -all'
 run example.com
 expect_rc 0
-expect_err "'-ip6:2a0f:1234::1' precedes 'ip6:2a0f:1234::/32': the list may be broader than the policy"
+expect_out '81.2.69.0/24' '2a0f:1234:8000::/33'
 end
 
-begin 'defect 4: an exclusion before a redirect warns'
-zone <<'EOF'
-example.com TXT "v=spf1 -ip4:45.67.89.5 redirect=_spf.example.net"
-_spf.example.net TXT "v=spf1 ip4:45.67.89.0/24 -all"
-EOF
+begin 'defect 4: an exclusion after a network does not change it'
+record 'v=spf1 ip4:45.67.89.0/24 -ip4:45.67.89.5 ~a -all'
 run example.com
 expect_rc 0
 expect_out '45.67.89.0/24'
-expect_err "'-ip4:45.67.89.5' precedes 'redirect=_spf.example.net'"
+expect_no_err 'broader'
+end
+
+begin 'defect 4: mechanisms that do not pass are looked up and excluded'
+zone <<'EOF'
+example.com TXT "v=spf1 -a:host.example.net ~mx:mail.example.net ?include:_spf.example.org -exists:x.example.org ip4:45.67.89.0/29 -all"
+host.example.net A 45.67.89.1
+mail.example.net MX 10 mx.example.net.
+mx.example.net A 45.67.89.2
+_spf.example.org TXT "v=spf1 ip4:45.67.89.3 -all"
+EOF
+run example.com
+expect_rc 0
+expect_out '45.67.89.0' '45.67.89.4/30'
+expect_queries 1 'host.example.net. A'
+expect_queries 1 'mail.example.net. MX'
+expect_queries 1 '_spf.example.org. TXT'
+expect_queries 1 'x.example.org. A'
+expect_no_err 'broader'
+end
+
+begin 'defect 4: an include that does not pass excludes what its target passes'
+zone <<'EOF'
+example.com TXT "v=spf1 -include:_x.example.net ip4:45.67.89.0/30 -all"
+_x.example.net TXT "v=spf1 -ip4:45.67.89.1 ip4:45.67.89.0/31 -all"
+EOF
+run example.com
+expect_rc 0
+expect_out '45.67.89.1' '45.67.89.2/31'
+end
+
+begin 'defect 4: an include that does not pass needs an SPF record at its target'
+record 'v=spf1 ~include:_x.example.net ip4:45.67.89.4 -all'
+run example.com
+expect_rc 1
+expect_err 'example.com > include:_x.example.net: no SPF record found'
+end
+
+begin 'defect 4: the networks of an include lose what the record excluded before it'
+zone <<'EOF'
+example.com TXT "v=spf1 -ip4:45.67.89.1 include:_spf.example.net -all"
+_spf.example.net TXT "v=spf1 ip4:45.67.89.0/30 -all"
+EOF
+run example.com
+expect_rc 0
+expect_out '45.67.89.0' '45.67.89.2/31'
+end
+
+begin 'defect 4: an exclusion behind %{v} applies to its own address family'
+zone <<'EOF'
+example.com TXT "v=spf1 -a:%{v}.block.example.net ip4:45.67.89.0/30 ip6:2a0f:1234::/127 -all"
+in-addr.block.example.net A 45.67.89.1
+in-addr.block.example.net AAAA 2a0f:1234::
+ip6.block.example.net AAAA 2a0f:1234::1
+ip6.block.example.net A 45.67.89.0
+EOF
+run example.com
+expect_rc 0
+expect_out '45.67.89.0' '45.67.89.2/31' '2a0f:1234::'
+end
+
+begin 'defect 4: an exclusion that cannot be listed warns before a term of its family'
+zone <<'EOF'
+example.com TXT "v=spf1 -include:%{v}._x.example.net ip4:45.67.89.4 ip6:2a0f:4321::/32 -all"
+in-addr._x.example.net TXT "v=spf1 ip4:81.2.69.1 -all"
+ip6._x.example.net TXT "v=spf1 ptr -all"
+EOF
+run example.com
+expect_rc 0
+expect_out '45.67.89.4' '2a0f:4321::/32'
+expect_err "'-include:%{v}._x.example.net' precedes 'ip6:2a0f:4321::/32': the list may be broader than the policy"
+expect_no_err "precedes 'ip4:" 'cannot be enumerated'
+end
+
+begin 'defect 4: the target of an include that does not pass only excludes'
+zone <<'EOF'
+example.com TXT "v=spf1 -include:_block.example.net ip4:192.1.0.0/16 ip4:45.0.0.0/8 ip4:81.2.69.0/24 -all"
+_block.example.net TXT "v=spf1 ip4:192.0.0.0/8 ip4:44.0.0.0/7 ptr -all"
+EOF
+run --strict example.com
+expect_rc 0
+expect_out '81.2.69.0/24'
+expect_no_err 'not global unicast' 'shorter than' 'cannot be enumerated'
+expect_err "'-include:_block.example.net' precedes 'ip4:192.1.0.0/16': the list may be broader than the policy"
+end
+
+for policy in 'v=spf1 +all' 'v=spf1 ip4:45.67.89.0/24 exists:x.example.net -all'; do
+  begin "defect 4: '${policy}' in the target of an include that does not pass excludes every address"
+  zone <<EOF
+example.com TXT "v=spf1 -include:_x.example.net ip4:45.67.89.0/30 ip6:2a0f::/32 -all"
+_x.example.net TXT "${policy}"
+x.example.net A 127.0.0.2
+EOF
+  run --min-entries 0 example.com
+  expect_rc 0
+  expect_out
+  expect_no_err 'authorizes every address'
+  end
+done
+
+begin 'defect 4: an exclusion that may take out too much warns that the list may lack senders'
+zone <<'EOF'
+example.com TXT "v=spf1 -include:_x.example.net ip4:45.67.89.0/30 -all"
+_x.example.net TXT "v=spf1 -ptr ip4:45.67.89.0/31 -all"
+EOF
+run example.com
+expect_rc 0
+expect_out '45.67.89.2/31'
+expect_err "'-include:_x.example.net' precedes 'ip4:45.67.89.0/30': the list may lack senders that the policy authorizes"
+expect_no_err 'broader'
+end
+
+begin 'defect 4: a target read for one family keeps what it cannot list for that family'
+zone <<'EOF'
+example.com TXT "v=spf1 include:_x.example.net -include:%{v}._q.example.net ip4:45.67.89.0/30 -all"
+_x.example.net TXT "v=spf1 include:%{v}._y.example.net -all"
+in-addr._y.example.net TXT "v=spf1 ip4:45.67.90.1 -all"
+ip6._y.example.net TXT "v=spf1 ptr -all"
+in-addr._q.example.net TXT "v=spf1 include:_x.example.net -all"
+ip6._q.example.net TXT "v=spf1 -all"
+EOF
+run example.com
+expect_rc 0
+expect_out '45.67.89.0/30' '45.67.90.1'
+expect_no_err 'broader'
+end
+
+begin 'defect 4: IPv6 parts at any prefix length, with zero runs, and a /0 exclusion'
+record 'v=spf1 -ip6:2a0f:1234::/35 ip6:2a0f:1234::/33 -ip6:2a0f:0:0:1::/64 ip6:2a0f::/62 -ip4:0.0.0.0/0 ip4:45.67.89.4 -all'
+run example.com
+expect_rc 0
+expect_out '2a0f::/64' '2a0f:0:0:2::/63' '2a0f:1234:2000::/35' '2a0f:1234:4000::/34'
+end
+
+begin 'defect 4: an include read twice gives its networks before the exclusions of each record'
+zone <<'EOF'
+example.com TXT "v=spf1 include:_b.example.net include:_a.example.net -all"
+_a.example.net TXT "v=spf1 include:_s.example.net -all"
+_b.example.net TXT "v=spf1 -ip4:45.67.89.1 include:_s.example.net -all"
+_s.example.net TXT "v=spf1 ip4:45.67.89.0/30 -all"
+EOF
+run --collapse example.com
+expect_rc 0
+expect_out '45.67.89.0/30'
+expect_queries 1 '_s.example.net. TXT'
+end
+
+begin 'defect 4: the exclusions of an include stay in its record'
+zone <<'EOF'
+example.com TXT "v=spf1 include:_s.example.net ip4:45.67.89.1 -all"
+_s.example.net TXT "v=spf1 -ip4:45.67.89.1 ip4:45.67.89.0/31 -all"
+EOF
+run example.com
+expect_rc 0
+expect_out '45.67.89.0' '45.67.89.1'
+end
+
+begin 'defect 4: a temporary DNS failure of an exclusion is exit status 4'
+zone <<'EOF'
+example.com TXT "v=spf1 -a:blk.example.net ip4:45.67.89.4 -all"
+blk.example.net A !SERVFAIL
+EOF
+run example.com
+expect_rc 4
+expect_err 'DNS query for blk.example.net A failed temporarily (SERVFAIL)'
+end
+
+begin 'defect 4: more than 10000 networks after the exclusions fail the domain'
+record 'v=spf1 -a:blk.example.net ip6:2a0f::/16 -all'
+for ((n = 1; n <= 100; n++)); do printf 'blk.example.net AAAA 2a0f:%x::1\n' "$((n * 600))" | zone; done
+run -q example.com
+expect_rc 1
+expect_out
+expect_err "example.com: 'ip6:2a0f::/16': split around the earlier exclusions, it gives more than 10000" \
+  'networks, the limit for one domain'
+end
+
+begin 'defect 4: an include that does not pass and holds such a term warns'
+zone <<'EOF'
+example.com TXT "v=spf1 -include:_x.example.net ip4:45.67.89.0/30 -all"
+_x.example.net TXT "v=spf1 ptr -all"
+EOF
+run example.com
+expect_rc 0
+expect_out '45.67.89.0/30'
+expect_err "'-include:_x.example.net' precedes 'ip4:45.67.89.0/30': the list may be broader than the policy"
+end
+
+begin 'defect 4: an exclusion before a redirect is taken out of its networks'
+zone <<'EOF'
+example.com TXT "v=spf1 -ip4:45.67.89.5 redirect=_spf.example.net"
+_spf.example.net TXT "v=spf1 ip4:45.67.89.0/29 -all"
+EOF
+run example.com
+expect_rc 0
+expect_out '45.67.89.0/30' '45.67.89.4' '45.67.89.6/31'
+expect_no_err 'broader'
 end
 
 while IFS='|' read -r label line message; do

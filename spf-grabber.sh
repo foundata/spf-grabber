@@ -261,12 +261,17 @@ shopt -s extglob
 readonly VERSION='2.0.0'
 readonly PROG='spf-grabber'
 readonly RFC_LOOKUPS='10' RFC_VOIDS='2' RFC_MX_NAMES='10' HARD_LOOKUPS='100' HARD_MX_NAMES='100' MAX_DEPTH='20'
+readonly HARD_NETS='10000'
+# Sort keys of 0.0.0.0/0 and ::/0
+readonly ALL4='400000000/000' ALL6='600000000000000000000000000000000/000'
 readonly -a NON_GLOBAL4=('0.0.0.0/8' '10.0.0.0/8' '100.64.0.0/10' '127.0.0.0/8'
   '169.254.0.0/16' '172.16.0.0/12' '192.0.0.0/24' '192.0.2.0/24' '192.168.0.0/16'
   '198.18.0.0/15' '198.51.100.0/24' '203.0.113.0/24' '224.0.0.0/3')
 # Inside 2000::/3, but documentation (RFC 3849, RFC 9637) or benchmarking
 # (RFC 5180) space; everything outside 2000::/3 is non-global as well
 readonly -a NON_GLOBAL6=('2001:db8::/32' '3fff::/20' '2001:2::/48')
+readonly -a HEX_BITS=('0000' '0001' '0010' '0011' '0100' '0101' '0110' '0111'
+  '1000' '1001' '1010' '1011' '1100' '1101' '1110' '1111')
 
 # Options
 opt_output='' opt_mode='' opt_family='' opt_ipv4='0' opt_ipv6='0' opt_cidr='0'
@@ -277,18 +282,23 @@ opt_quiet='0' opt_verbose='0'
 # Run state
 dig_bin='' dig_pid='' tmp_file='' out_dir='' out_base=''
 domains=() domain_args=() domain_files=() result=() ng4=() ng6=()
-declare -A domain_seen=() all_nets=() dns_cache=() dns_void=()
+declare -A domain_seen=() all_nets=() dns_cache=() dns_void=() net_texts=()
 
 # State of the domain given by the user that is being evaluated. u_fam holds
 # the address families that the term being evaluated applies to: 46, 4 or 6.
-u_domain='' u_fam='46' u_lookups='0' u_lookups4='0' u_lookups6='0' u_void4='0' u_void6='0' u_mx_names='0'
-u_warn_lookups4='0' u_warn_lookups6='0' u_warn_void4='0' u_warn_void6='0' u_warn_broader='0'
-declare -A u_nets=() u_stack=() u_done=()
+# u_neg is 1 while a record is read as the target of an include that does not
+# pass: what it passes only excludes networks of an outer record.
+u_domain='' u_fam='46' u_neg='0' u_lookups='0' u_lookups4='0' u_lookups6='0' u_void4='0' u_void6='0' u_mx_names='0'
+u_warn_lookups4='0' u_warn_lookups6='0' u_warn_void4='0' u_warn_void6='0' u_warn_broader='0' u_warn_lack='0'
+declare -A u_stack=() u_done=() u_done_set=()
+# Index of the exclusions of a record; spf_eval shadows it for each record.
+declare -A ex_exact=() ex_inner=()
 
 # Results of helper functions
 ret='' macro_out='' macro_v='0' ip6=() dns_rr=() dns_isvoid='0'
 net_key='' net_text='' net_len='0' net_cleared='0' net_nonglobal='0'
-t_kind='' t_pass='1' t_name='' t_addr='' t_len4='' t_len6='' t_end='0'
+t_kind='' t_pass='1' t_name='' t_addr='' t_len4='' t_len6='' t_end='0' t_missing='' t_extra=''
+t_set=() eval_set=() eval_missing='' eval_extra='' excl_missing='' excl_extra=''
 
 ###
 # Print an error, a warning (unless --quiet) or an info line (with --verbose)
@@ -371,8 +381,8 @@ deduplicated and sorted, IPv4 before IPv6.
   -k, --keep-going          Skip domains whose policy fails permanently
                             instead of failing the whole run.
       --strict              Treat RFC 7208 processing-limit violations, and
-                            terms whose senders cannot be listed, such as ptr,
-                            as permanent failures instead of warnings.
+                            passing terms whose senders cannot be listed, such
+                            as ptr, as permanent failures instead of warnings.
   -r, --resolver ADDRESS    Query this DNS server instead of the system
                             resolver.
       --timeout SECONDS     Timeout of each attempt of a query (default 5).
@@ -594,6 +604,131 @@ net_covers() {
   n="$((len / 4))" r="$((len % 4))"
   [ "${a:0:n}" = "${b:0:n}" ] || return 1
   [ "${r}" -eq 0 ] || [ "$((16#${a:n:1} >> (4 - r)))" -eq "$((16#${b:n:1} >> (4 - r)))" ]
+}
+
+###
+# Turn a sort key into the bit string of its network: the family digit, then
+# the bits of the prefix. One network lies inside another exactly when its bit
+# string starts with the other one's.
+# Globals:
+#   HEX_BITS - Read.
+#   ret - Set to the bit string.
+# Arguments:
+#   $1 - Sort key, as net_parse sets it.
+net_bits() {
+  local hex="${1:1}" len='' bits='' i=''
+  len="$((10#${hex#*/}))" hex="${hex%/*}"
+  for ((i = 0; i * 4 < len; i++)); do bits+="${HEX_BITS[16#${hex:i:1}]}"; done
+  ret="${1:0:1}${bits:0:len}"
+}
+
+###
+# Turn the bit string of a network back into its sort key and its text.
+# Globals:
+#   net_key, net_text - Set.
+#   ip6, ret - Modified.
+# Arguments:
+#   $1 - Bit string, as net_bits sets it.
+net_from_bits() {
+  local family="${1:0:1}" bits="${1:1}" len="$((${#1} - 1))" width='32' pad='' hex='' i='' n=''
+  if [ "${family}" = 6 ]; then width='128'; fi
+  printf -v pad '%*s' "$((width - len))" ''
+  bits+="${pad// /0}"
+  if [ "${family}" = 4 ]; then
+    n="$((2#${bits}))"
+    printf -v net_key '4%08x/%03d' "${n}" "${len}"
+    net_text="$((n >> 24)).$((n >> 16 & 255)).$((n >> 8 & 255)).$((n & 255))/${len}"
+    return 0
+  fi
+  ip6=()
+  for ((i = 0; i < 128; i += 16)); do ip6+=("$((2#${bits:i:16}))"); done
+  printf -v hex '%04x' "${ip6[@]}"
+  printf -v net_key '6%s/%03d' "${hex}" "${len}"
+  ipv6_format
+  net_text="${ret}/${len}"
+}
+
+###
+# Add networks to the index of the exclusions of the record being evaluated:
+# their bit strings, and every shorter prefix of them.
+# Globals:
+#   ex_exact, ex_inner - Extended; spf_eval declares them for each record.
+#   ret - Modified.
+# Arguments:
+#   $@ - Sort keys.
+net_index() {
+  local key='' i=''
+  for key; do
+    net_bits "${key}"
+    ex_exact["${ret}"]='1'
+    for ((i = 1; i < ${#ret}; i++)); do ex_inner["${ret:0:i}"]='1'; done
+  done
+}
+
+###
+# Take what the earlier exclusions of a record match out of the networks of a
+# term: a network inside an exclusion is dropped, a network that holds one is
+# split into the largest networks outside it.
+# Globals:
+#   ex_exact, ex_inner - Read: the index of the record's exclusions.
+#   t_set - Read, then set to the remaining networks.
+#   net_texts - Read and extended by the parts.
+#   HARD_NETS - Read.
+#   net_key, net_text, ip6, ret - Modified.
+# Arguments:
+#   $1 - Context for messages.
+#   $2 - Term.
+# Outputs:
+#   Writes info lines to STDERR.
+# Returns:
+#   1 if more than HARD_NETS networks would remain.
+net_subtract() {
+  local key='' bits='' i='' n='' parts='' covered=''
+  local -a queue=() out=()
+  for key in "${t_set[@]}"; do
+    net_bits "${key}"
+    bits="${ret}" covered='0'
+    for ((i = 1; i <= ${#bits}; i++)); do
+      if [ -n "${ex_exact[${bits:0:i}]+set}" ]; then covered='1' && break; fi
+    done
+    if [ "${covered}" -eq 1 ]; then
+      info "${1}: '${2}': ${net_texts[${key}]} lies inside an earlier exclusion"
+      continue
+    fi
+    if [ -z "${ex_inner[${bits}]+set}" ]; then
+      out+=("${key}")
+      continue
+    fi
+    # Split each part that holds an exclusion into its two halves.
+    queue=("${bits}") parts='' n='0'
+    while [ "${n}" -lt "${#queue[@]}" ]; do
+      bits="${queue[n]}" n="$((n + 1))"
+      if [ -n "${ex_exact[${bits}]+set}" ]; then continue; fi
+      if [ -n "${ex_inner[${bits}]+set}" ]; then
+        queue+=("${bits}0" "${bits}1")
+        continue
+      fi
+      net_from_bits "${bits}"
+      net_texts["${net_key}"]="${net_text}"
+      out+=("${net_key}")
+      parts+=" ${net_text}"
+      [ "${#out[@]}" -le "${HARD_NETS}" ] || return 1
+    done
+    info "${1}: '${2}': ${net_texts[${key}]} without the earlier exclusions is${parts}"
+  done
+  t_set=("${out[@]}")
+}
+
+###
+# Add address families to a variable that holds a set of them.
+# Arguments:
+#   $1 - Name of the variable; its value is '', 4, 6 or 46.
+#   $2 - Families to add.
+fams_add() {
+  local have="${!1}${2}" union=''
+  case "${have}" in *4*) union+='4' ;; *) ;; esac
+  case "${have}" in *6*) union+='6' ;; *) ;; esac
+  printf -v "${1}" '%s' "${union}"
 }
 
 ###
@@ -983,37 +1118,57 @@ spf_unlisted() {
 }
 
 ###
-# Warn once per domain given by the user when a mechanism that does not pass
-# precedes one that adds networks of the same address family: the list may then
-# be broader than the policy.
+# Find the effect of earlier exclusions that are not exact on a term that
+# passes. One that may exclude too little, because its senders cannot be
+# listed, makes the list broader than the policy; one that may exclude too
+# much makes the list lack senders. Each warns once per domain given by the
+# user, unless the record is read as the target of an include that does not
+# pass, whose outer record reports it instead.
 # Globals:
-#   u_warn_broader - Set once warned.
+#   u_neg - Read.
+#   u_warn_broader, u_warn_lack - Set once warned.
+#   excl_extra, excl_missing - Set to the families of the term for which its
+#                              networks may hold too much or too little.
 # Arguments:
 #   $1 - Context for messages.
-#   $2 - Last preceding mechanism that does not pass and can match IPv4
-#        senders, or empty.
-#   $3 - The same for IPv6 senders.
-#   $4 - Families that the term adding networks applies to.
-#   $5 - Term that adds networks.
+#   $2 - Families that the term applies to.
+#   $3 - Term.
+#   $4 - Last earlier exclusion that may exclude too little for IPv4 senders,
+#        or empty.
+#   $5 - The same for IPv6 senders.
+#   $6 - Last earlier exclusion that may exclude too much for IPv4 senders, or
+#        empty.
+#   $7 - The same for IPv6 senders.
 # Outputs:
-#   Writes the warning to STDERR.
-spf_warn_broader() {
+#   Writes the warnings to STDERR.
+spf_excl_effect() {
   local prev=''
-  case "${4}" in *4*) prev="${2}" ;; *) ;; esac
-  case "${4}" in *6*) prev="${prev:-${3}}" ;; *) ;; esac
-  if [ -n "${prev}" ] && [ "${u_warn_broader}" -eq 0 ]; then
+  excl_extra='' excl_missing=''
+  case "${2}" in *4*) if [ -n "${4}" ]; then excl_extra+='4' prev="${4}"; fi ;; *) ;; esac
+  case "${2}" in *6*) if [ -n "${5}" ]; then excl_extra+='6' prev="${prev:-${5}}"; fi ;; *) ;; esac
+  if [ -n "${prev}" ] && [ "${u_neg}" -eq 0 ] && [ "${u_warn_broader}" -eq 0 ]; then
     u_warn_broader='1'
-    warn "${1}: '${prev}' precedes '${5}': the list may be broader than the policy," \
-      'because an exclusion cannot be expressed in a flat list'
+    warn "${1}: '${prev}' precedes '${3}': the list may be broader than the policy," \
+      'because the senders of that exclusion cannot be listed'
+  fi
+  prev=''
+  case "${2}" in *4*) if [ -n "${6}" ]; then excl_missing+='4' prev="${6}"; fi ;; *) ;; esac
+  case "${2}" in *6*) if [ -n "${7}" ]; then excl_missing+='6' prev="${prev:-${7}}"; fi ;; *) ;; esac
+  if [ -n "${prev}" ] && [ "${u_neg}" -eq 0 ] && [ "${u_warn_lack}" -eq 0 ]; then
+    u_warn_lack='1'
+    warn "${1}: '${prev}' precedes '${3}': the list may lack senders that the policy" \
+      'authorizes, because that exclusion may take out more than the policy does'
   fi
 }
 
 ###
-# Add a network to the result of the domain given by the user, after the
-# prefix length guard and the non-global filter.
+# Add a network to the networks that the current term matches. A network of a
+# term that passes must pass the prefix length guard and the non-global filter;
+# a network of an exclusion is taken as it is, also when the record is read as
+# the target of an include that does not pass.
 # Globals:
-#   u_nets - Extended.
-#   opt_min4, opt_min6, opt_non_global - Read.
+#   t_set, net_texts - Extended.
+#   u_neg, opt_min4, opt_min6, opt_non_global - Read.
 #   net_* - Set by net_parse.
 # Arguments:
 #   $1 - Context for messages.
@@ -1021,6 +1176,7 @@ spf_warn_broader() {
 #   $3 - Family, 4 or 6.
 #   $4 - Address.
 #   $5 - Prefix length, may be empty.
+#   $6 - 1 if the term passes, else 0.
 # Outputs:
 #   Writes an error, a warning or info lines to STDERR.
 # Returns:
@@ -1028,6 +1184,11 @@ spf_warn_broader() {
 spf_add() {
   local min="${opt_min4}"
   net_parse "${3}" "${4}" "${5}" || fail "${1}: ${2}: invalid address '${4}' in the DNS answer" || return
+  if [ "${6}" -eq 0 ] || [ "${u_neg}" -eq 1 ]; then
+    if [ "${6}" -eq 0 ]; then info "${1}: ${2}: ${net_text}, excluded from the later terms"; else info "${1}: ${2}: ${net_text}"; fi
+    t_set+=("${net_key}") net_texts["${net_key}"]="${net_text}"
+    return 0
+  fi
   if [ "${3}" = 6 ]; then min="${opt_min6}"; fi
   [ "${net_len}" -ge "${min}" ] || fail "${1}: ${2}: ${net_text} is shorter than the minimum /${min}" || return
   if [ "${net_cleared}" -eq 1 ]; then info "${1}: ${2}: host bits cleared, ${4}/${5} is ${net_text}"; fi
@@ -1036,19 +1197,21 @@ spf_add() {
     return 0
   fi
   info "${1}: ${2}: ${net_text}"
-  u_nets["${net_key}"]="${net_text}"
+  t_set+=("${net_key}") net_texts["${net_key}"]="${net_text}"
 }
 
 ###
-# Evaluate an a or mx mechanism that passes, from the t_* globals.
+# Evaluate an a or mx mechanism from the t_* globals.
 # Globals:
 #   t_kind, t_len4, t_len6, u_fam, RFC_MX_NAMES, HARD_MX_NAMES - Read.
 #   u_mx_names - Modified.
+#   t_set, net_texts - Extended through spf_add.
 #   dns_rr, dns_isvoid, ret - Modified by the helpers it calls.
 # Arguments:
 #   $1 - Context for messages.
 #   $2 - Name to look up, expanded.
 #   $3 - Term.
+#   $4 - 1 if the term passes, else 0.
 # Outputs:
 #   Writes errors, warnings and info lines to STDERR.
 # Returns:
@@ -1086,7 +1249,7 @@ spf_mech_addr() {
       dns_query "${1}" "${host}" "${type}"
       void[family]="${dns_isvoid}" answers=("${dns_rr[@]}")
       for rr in "${answers[@]}"; do
-        spf_add "${1}" "${3} (${host} ${type})" "${family}" "${rr}" "${len}" || return 1
+        spf_add "${1}" "${3} (${host} ${type})" "${family}" "${rr}" "${len}" "${4}" || return 1
       done
     done
     # An SPF check queries one family, so each family counts on its own.
@@ -1098,10 +1261,14 @@ spf_mech_addr() {
 # Evaluate an exists mechanism whose name needs no concrete sender (RFC 7208
 # section 5.7): the name has an A record for every sender or for none; it is
 # an A record also for IPv6 senders.
+# In the target of an include that does not pass, a matching exists that passes
+# yields every address of the families of u_fam.
 # Globals:
-#   u_fam - Read.
-#   t_end - Set to 1 if the mechanism matches and does not pass, which ends the
-#           record for the families of u_fam.
+#   u_fam, u_neg, ALL4, ALL6 - Read.
+#   t_end - Set to 1 if the mechanism matches, which ends the record for the
+#           families of u_fam.
+#   t_set - Extended by every address when the record is read that way.
+#   net_texts - Extended.
 #   dns_rr, dns_isvoid - Modified by dns_query.
 #   u_lookups*, u_void*, u_warn_* - Modified by spf_count.
 # Arguments:
@@ -1123,41 +1290,71 @@ spf_mech_exists() {
     spf_count "${1}" 0 0 1 1
     return
   fi
+  t_end='1'
+  if [ "${4}" -eq 1 ] && [ "${u_neg}" -eq 1 ]; then
+    info "${1}: '${3}' matches every ${family}sender"
+    spf_all
+    return 0
+  fi
   [ "${4}" -eq 0 ] || fail "${1}: '${3}' authorizes every ${family}address, which cannot be a list" || return
   info "${1}: '${3}' matches every ${family}sender and ends the record for them"
-  t_end='1'
+}
+
+###
+# Add every address of the families of u_fam to the networks of the term.
+# Globals:
+#   u_fam, ALL4, ALL6 - Read.
+#   t_set, net_texts - Extended.
+spf_all() {
+  case "${u_fam}" in *4*) t_set+=("${ALL4}") net_texts["${ALL4}"]='0.0.0.0/0' ;; *) ;; esac
+  case "${u_fam}" in *6*) t_set+=("${ALL6}") net_texts["${ALL6}"]='::/0' ;; *) ;; esac
 }
 
 ###
 # Evaluate the policy of an include or redirect target for the families of
-# u_fam.
+# u_fam. The target of an include that does not pass is read with u_neg set.
 # Globals:
-#   u_stack, u_done - Read and modified.
-#   u_fam - Read; restored after the evaluation of the target.
+#   u_stack, u_done, u_done_set - Read and modified.
+#   u_fam, u_neg - Read; restored after the evaluation of the target.
 #   u_domain, u_lookups4, u_lookups6, u_void4, u_void6, MAX_DEPTH - Read.
+#   t_set - Set to the networks for which the target passes.
+#   t_missing, t_extra - Set to the families for which these networks may lack
+#                        senders or hold too much.
 #   ret - Modified by the helpers it calls.
 # Arguments:
 #   $1 - Recursion depth of the current domain.
 #   $2 - Chain that led to the current domain.
 #   $3 - 'include' or 'redirect'.
 #   $4 - Target domain, expanded.
+#   $5 - 1 if the term passes, else 0.
 # Outputs:
 #   Writes errors, warnings and info lines to STDERR.
 # Returns:
 #   1 on a permanent failure.
 spf_descend() {
-  local sep=':' target="${4}" chain='' fam="${u_fam}" done_fam='' l4='' l6='' v4='' v6=''
+  local sep=':' target="${4}" chain='' fam="${u_fam}" neg="${u_neg}" done_fam='' l4='' l6='' v4='' v6=''
+  local missing='' extra='' key='' cache=''
+  local -a keys=()
   if [ "${3}" = 'redirect' ]; then sep='='; fi
   chain="${2} > ${3}${sep}${target}"
   [ -z "${u_stack[${target}]+set}" ] \
     || fail "${u_domain}${chain}: loop, ${target} is already being evaluated" || return
   [ "${1}" -lt "${MAX_DEPTH}" ] || fail "${u_domain}${chain}: recursion deeper than ${MAX_DEPTH} levels" || return
-  if [ -n "${u_done[${target}]+set}" ]; then read -r done_fam l4 l6 v4 v6 <<<"${u_done[${target}]}"; fi
+  if [ "${5}" -eq 0 ]; then u_neg='1'; fi
+  # Read that way, a target has other networks, so it is cached apart.
+  cache="${u_neg}${target}"
+  if [ -n "${u_done[${cache}]+set}" ]; then read -r done_fam l4 l6 v4 v6 missing extra <<<"${u_done[${cache}]}"; fi
   if [ -n "${done_fam}" ] && [ -z "${fam//["${done_fam}"]/}" ]; then
     # Evaluated once for these families, counted again, as an SPF check would
     # query it again.
+    u_neg="${neg}"
     lookups_text "${l4}" "${l6}"
     info "${u_domain}${chain}: evaluated before, its ${ret} count again"
+    read -r -a keys <<<"${u_done_set[${cache}]}"
+    t_set=() t_missing="${missing//[!"${fam}"]/}" t_extra="${extra//[!"${fam}"]/}"
+    for key in "${keys[@]}"; do
+      case "${fam}" in *"${key:0:1}"*) t_set+=("${key}") ;; *) ;; esac
+    done
     spf_count "${u_domain}${chain}" "${l4}" "${l6}" "${v4}" "${v6}"
     return
   fi
@@ -1165,8 +1362,10 @@ spf_descend() {
   u_stack["${target}"]='1'
   spf_eval "${target}" "$((${1} + 1))" "${chain}" || return 1
   unset "u_stack[${target}]"
-  u_fam="${fam}"
-  u_done["${target}"]="${fam} $((u_lookups4 - l4)) $((u_lookups6 - l6)) $((u_void4 - v4)) $((u_void6 - v6))"
+  u_fam="${fam}" u_neg="${neg}" t_set=("${eval_set[@]}") t_missing="${eval_missing}" t_extra="${eval_extra}"
+  # '-' stands for no family, so that read keeps the fields apart.
+  u_done["${cache}"]="${fam} $((u_lookups4 - l4)) $((u_lookups6 - l6)) $((u_void4 - v4)) $((u_void6 - v6)) ${t_missing:--} ${t_extra:--}"
+  u_done_set["${cache}"]="${t_set[*]}"
 }
 
 ###
@@ -1191,13 +1390,20 @@ lookups_text() {
 ###
 # Evaluate the SPF policy of a domain: select its SPF record, check the syntax
 # of every term, then evaluate the mechanisms in order and the redirect, for
-# the address families of u_fam. A term whose name holds %{v} is evaluated once
-# per family. A mechanism that matches every sender of a family without
-# passing ends the record for that family.
+# the address families of u_fam. The first mechanism that matches decides
+# (RFC 7208 section 4.6.2), so a mechanism that passes adds only what no
+# earlier mechanism that does not pass matches. A term whose name holds %{v} is
+# evaluated once per family. A mechanism that matches every sender of a family
+# without passing ends the record for that family.
 # Globals:
-#   u_domain - Read.
+#   u_domain, u_neg - Read.
 #   u_fam - Read; changed during the evaluation, restored by the caller.
-#   dns_rr, dns_isvoid, ret, macro_v, t_* - Modified by the helpers it calls.
+#   eval_set - Set to the networks for which the record passes.
+#   eval_missing, eval_extra - Set to the families for which these networks may
+#                              lack senders or hold too much.
+#   ex_exact, ex_inner - Declared for the record; its exclusions.
+#   dns_rr, dns_isvoid, ret, macro_v, t_*, excl_*, net_*, u_* - Modified by the
+#     helpers it calls.
 # Arguments:
 #   $1 - Domain whose record is evaluated (the current domain).
 #   $2 - Recursion depth.
@@ -1207,9 +1413,13 @@ lookups_text() {
 # Returns:
 #   1 on a permanent failure.
 spf_eval() {
-  local ctx="${u_domain}${3}" record='' count='0' rr='' term='' redirect='' nonpass4='' nonpass6=''
-  local fam="${u_fam}" kind='' pass='' family='' ended='' what='' match=''
+  local ctx="${u_domain}${3}" record='' count='0' rr='' term='' redirect='' kind='' pass='' family=''
+  local fam="${u_fam}" ended='' what='' match='' key='' stop='0' missing='' extra=''
+  # The last exclusion so far that may exclude too little (few) or too much
+  # (many), per family
+  local few4='' few6='' many4='' many6=''
   local -a terms=() fams=()
+  local -A pset=() ex_exact=() ex_inner=()
   dns_query "${ctx}" "${1}" 'TXT'
   if [ "${dns_isvoid}" -eq 1 ] && [ "${2}" -gt 0 ]; then spf_count "${ctx}" 0 0 1 1 || return 1; fi
   for rr in "${dns_rr[@]}"; do
@@ -1233,11 +1443,20 @@ spf_eval() {
     case "${kind}" in
       redirect | modifier) continue ;;
       all)
-        # Ends the evaluation of this record; a redirect is ignored.
-        what='every address'
-        if [ "${#fam}" -eq 1 ]; then what="every IPv${fam} address"; fi
-        [ "${pass}" -eq 0 ] || fail "${ctx}: '${term}' authorizes ${what}, which cannot be a list"
-        return
+        # Ends the evaluation of this record; a redirect is ignored. Read as
+        # the target of an include that does not pass, +all yields everything.
+        stop='1'
+        if [ "${pass}" -eq 1 ] && [ "${u_neg}" -eq 1 ]; then
+          t_set=()
+          spf_all
+          spf_take "${ctx}" "${term}" || return 1
+        elif [ "${pass}" -eq 1 ]; then
+          what='every address'
+          if [ "${#fam}" -eq 1 ]; then what="every IPv${fam} address"; fi
+          fail "${ctx}: '${term}' authorizes ${what}, which cannot be a list"
+          return
+        fi
+        break
         ;;
       include | a | mx | ptr | exists) spf_count "${ctx}" 1 1 0 0 || return 1 ;;
       *) ;;
@@ -1245,33 +1464,46 @@ spf_eval() {
     # The families whose senders the term can match: ip4 and ip6 match one.
     match="${fam}"
     case "${kind}" in ip4 | ip6) match="${fam//[!"${kind#ip}"]/}" ;; *) ;; esac
-    # A mechanism that does not pass is skipped without a DNS query, apart from
-    # exists: when its name needs no concrete sender, it may end the record.
-    if [ "${pass}" -eq 0 ] && [ "${kind}" != 'exists' ]; then
-      case "${match}" in *4*) nonpass4="${term}" ;; *) ;; esac
-      case "${match}" in *6*) nonpass6="${term}" ;; *) ;; esac
+    if [ -z "${match}" ]; then
+      info "${ctx}: '${term}' skipped, only IPv${fam} senders reach it"
       continue
     fi
-    case "${kind}" in ptr | exists) ;; *) spf_warn_broader "${ctx}" "${nonpass4}" "${nonpass6}" "${match}" "${term}" ;; esac
     fams=("${fam}")
     case "${kind}" in
       a | mx | include | exists)
         spf_target "${t_name:-${1}}" "${1}"
         case "$?" in
           0) if [ "${macro_v}" -eq 1 ] && [ "${#fam}" -eq 2 ]; then fams=(4 6); fi ;;
-          1)
-            if [ "${pass}" -eq 0 ]; then
-              case "${fam}" in *4*) nonpass4="${term}" ;; *) ;; esac
-              case "${fam}" in *6*) nonpass6="${term}" ;; *) ;; esac
-              continue
-            fi
-            spf_unlisted "${ctx}" "${term}" 'needs a concrete sender for its macro' || return 1
-            continue
-            ;;
+          1) kind='unlisted' ;;
           *) fail "${ctx}: '${term}' names an invalid domain" || return ;;
         esac
         ;;
       *) ;;
+    esac
+    # Terms whose senders cannot be listed: a passing one leaves senders out,
+    # one that does not pass is an exclusion that may take out too little.
+    case "${kind}" in
+      ptr | unlisted)
+        if [ "${pass}" -eq 0 ]; then
+          case "${fam}" in *4*) few4="${term}" ;; *) ;; esac
+          case "${fam}" in *6*) few6="${term}" ;; *) ;; esac
+        else
+          what='needs a concrete sender for its macro'
+          if [ "${kind}" = 'ptr' ]; then what='cannot be enumerated'; fi
+          # Read for an outer exclusion, the outer record reports it.
+          if [ "${u_neg}" -eq 0 ]; then spf_unlisted "${ctx}" "${term}" "${what}" || return 1; fi
+          fams_add missing "${fam}"
+        fi
+        continue
+        ;;
+      exists) ;;
+      *)
+        if [ "${pass}" -eq 1 ]; then
+          spf_excl_effect "${ctx}" "${match}" "${term}" "${few4}" "${few6}" "${many4}" "${many6}"
+          fams_add extra "${excl_extra}"
+          fams_add missing "${excl_missing}"
+        fi
+        ;;
     esac
     ended=''
     for family in "${fams[@]}"; do
@@ -1281,59 +1513,105 @@ spf_eval() {
         spf_parse_term "${term}"
         spf_target "${t_name}" "${1}" || fail "${ctx}: '${term}' names an invalid domain" || return
       fi
+      t_set=() t_missing='' t_extra=''
       case "${kind}" in
-        ip4 | ip6)
-          if [ -n "${match}" ]; then
-            spf_add "${ctx}" "${term}" "${kind#ip}" "${t_addr}" "${t_len4}" || return 1
-          else
-            info "${ctx}: '${term}' skipped, only IPv${fam} senders reach it"
-          fi
-          ;;
-        a | mx) spf_mech_addr "${ctx}" "${ret}" "${term}" || return 1 ;;
-        include) spf_descend "${2}" "${3}" 'include' "${ret}" || return 1 ;;
-        exists)
+        ip4 | ip6) spf_add "${ctx}" "${term}" "${kind#ip}" "${t_addr}" "${t_len4}" "${pass}" || return 1 ;;
+        a | mx) spf_mech_addr "${ctx}" "${ret}" "${term}" "${pass}" || return 1 ;;
+        include) spf_descend "${2}" "${3}" 'include' "${ret}" "${pass}" || return 1 ;;
+        *)
           spf_mech_exists "${ctx}" "${ret}" "${term}" "${pass}" || return 1
           if [ "${t_end}" -eq 1 ]; then ended+="${family}"; fi
           ;;
-        *) spf_unlisted "${ctx}" "${term}" 'cannot be enumerated' || return 1 ;;
       esac
+      if [ "${pass}" -eq 1 ]; then
+        fams_add missing "${t_missing}"
+        fams_add extra "${t_extra}"
+        spf_take "${ctx}" "${term}" || return 1
+      else
+        # An include target that lacks senders excludes too little, one that
+        # holds too much excludes too much.
+        case "${t_missing}" in *4*) few4="${term}" ;; *) ;; esac
+        case "${t_missing}" in *6*) few6="${term}" ;; *) ;; esac
+        case "${t_extra}" in *4*) many4="${term}" ;; *) ;; esac
+        case "${t_extra}" in *6*) many6="${term}" ;; *) ;; esac
+        net_index "${t_set[@]}"
+      fi
     done
     u_fam="${fam}"
     if [ -n "${ended}" ]; then
       fam="${fam//["${ended}"]/}"
-      [ -n "${fam}" ] || return 0
+      if [ -z "${fam}" ]; then
+        stop='1'
+        break
+      fi
       u_fam="${fam}"
     fi
   done
-  [ -n "${redirect}" ] || return 0
-  spf_count "${ctx}" 1 1 0 0 || return 1
-  spf_warn_broader "${ctx}" "${nonpass4}" "${nonpass6}" "${fam}" "redirect=${redirect}"
-  spf_target "${redirect}" "${1}"
-  case "$?" in
-    0) ;;
-    1)
-      spf_unlisted "${ctx}" "redirect=${redirect}" 'needs a concrete sender for its macro'
-      return
-      ;;
-    *) fail "${ctx}: 'redirect=${redirect}' names an invalid domain" || return ;;
-  esac
-  fams=("${fam}")
-  if [ "${macro_v}" -eq 1 ] && [ "${#fam}" -eq 2 ]; then fams=(4 6); fi
-  for family in "${fams[@]}"; do
-    if [ "${#fams[@]}" -gt 1 ]; then
-      u_fam="${family}"
-      spf_target "${redirect}" "${1}" || fail "${ctx}: 'redirect=${redirect}' names an invalid domain" || return
-    fi
-    spf_descend "${2}" "${3}" 'redirect' "${ret}" || return 1
-  done
+  if [ "${stop}" -eq 0 ] && [ -n "${redirect}" ]; then
+    spf_count "${ctx}" 1 1 0 0 || return 1
+    spf_excl_effect "${ctx}" "${fam}" "redirect=${redirect}" "${few4}" "${few6}" "${many4}" "${many6}"
+    fams_add extra "${excl_extra}"
+    fams_add missing "${excl_missing}"
+    spf_target "${redirect}" "${1}"
+    case "$?" in
+      0)
+        fams=("${fam}")
+        if [ "${macro_v}" -eq 1 ] && [ "${#fam}" -eq 2 ]; then fams=(4 6); fi
+        for family in "${fams[@]}"; do
+          if [ "${#fams[@]}" -gt 1 ]; then
+            u_fam="${family}"
+            spf_target "${redirect}" "${1}" || fail "${ctx}: 'redirect=${redirect}' names an invalid domain" || return
+          fi
+          t_set=() t_missing='' t_extra=''
+          spf_descend "${2}" "${3}" 'redirect' "${ret}" 1 || return 1
+          fams_add missing "${t_missing}"
+          fams_add extra "${t_extra}"
+          spf_take "${ctx}" "redirect=${redirect}" || return 1
+        done
+        ;;
+      1)
+        if [ "${u_neg}" -eq 0 ]; then
+          spf_unlisted "${ctx}" "redirect=${redirect}" 'needs a concrete sender for its macro' || return 1
+        fi
+        fams_add missing "${fam}"
+        ;;
+      *) fail "${ctx}: 'redirect=${redirect}' names an invalid domain" || return ;;
+    esac
+  fi
+  eval_set=("${!pset[@]}") eval_missing="${missing}" eval_extra="${extra}"
+}
+
+###
+# Add the networks of a passing term to the record's networks, without what
+# the record's earlier exclusions match.
+# Globals:
+#   t_set - Read; changed by net_subtract.
+#   pset, ex_exact - Read and extended: the locals of the calling spf_eval.
+#   HARD_NETS - Read.
+# Arguments:
+#   $1 - Context for messages.
+#   $2 - Term.
+# Outputs:
+#   Writes an error or info lines to STDERR.
+# Returns:
+#   1 if the record holds more than HARD_NETS networks.
+spf_take() {
+  local key=''
+  if [ "${#ex_exact[@]}" -gt 0 ] && [ "${#t_set[@]}" -gt 0 ]; then
+    net_subtract "${1}" "${2}" \
+      || fail "${1}: '${2}': split around the earlier exclusions, it gives more than ${HARD_NETS}" \
+        "networks, the limit for one domain" || return
+  fi
+  for key in "${t_set[@]}"; do pset["${key}"]='1'; done
+  [ "${#pset[@]}" -le "${HARD_NETS}" ] || fail "${1}: more than ${HARD_NETS} networks, the limit for one domain" || return
 }
 
 ###
 # Evaluate one domain given by the user, for the address family of -4 or -6 or
 # for both, and merge its networks into the list.
 # Globals:
-#   u_* - Reset and used.
-#   opt_family - Read.
+#   u_*, eval_set - Reset and used.
+#   opt_family, net_texts - Read.
 #   all_nets - Extended.
 # Arguments:
 #   $1 - Domain.
@@ -1343,15 +1621,15 @@ spf_eval() {
 #   1 on a permanent failure of the policy.
 eval_user_domain() {
   local key=''
-  u_domain="${1}" u_fam="${opt_family:-46}" u_lookups='0' u_lookups4='0' u_lookups6='0' u_void4='0' u_void6='0' u_mx_names='0'
-  u_warn_lookups4='0' u_warn_lookups6='0' u_warn_void4='0' u_warn_void6='0' u_warn_broader='0'
-  u_nets=() u_stack=() u_done=()
+  u_domain="${1}" u_fam="${opt_family:-46}" u_neg='0' u_lookups='0' u_lookups4='0' u_lookups6='0' u_void4='0' u_void6='0' u_mx_names='0'
+  u_warn_lookups4='0' u_warn_lookups6='0' u_warn_void4='0' u_warn_void6='0' u_warn_broader='0' u_warn_lack='0'
+  u_stack=() u_done=() u_done_set=()
   u_stack["${1}"]='1'
   spf_eval "${1}" 0 '' || return 1
-  for key in "${!u_nets[@]}"; do all_nets["${key}"]="${u_nets[${key}]}"; done
+  for key in "${eval_set[@]}"; do all_nets["${key}"]="${net_texts[${key}]}"; done
   u_fam="${opt_family:-46}"
   lookups_text "${u_lookups4}" "${u_lookups6}"
-  info "${1}: ${#u_nets[@]} network(s), ${ret}"
+  info "${1}: ${#eval_set[@]} network(s), ${ret}"
 }
 
 ###

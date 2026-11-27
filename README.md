@@ -82,22 +82,32 @@ collects every network for which an SPF check could answer `pass`.
 ### Terms<a id="terms"></a>
 
 Mechanisms with the qualifier `+` or without a qualifier add networks. A
-mechanism with `-`, `~` or `?` is skipped without a DNS query, apart from
-`exists`. Such an exclusion cannot be expressed in a flat list, so when it
-comes before a mechanism that adds networks, `spf-grabber` warns once per domain
-that the list may be broader than the policy.
+mechanism with `-`, `~` or `?` is looked up as well, because the first mechanism
+that matches decides (RFC 7208 section 4.6.2): its networks are taken out of
+those that later mechanisms of the same record add. A network that holds an
+excluded one is split into the largest networks outside it, so the list can
+hold more and smaller networks than the policy names. The target of an include
+that does not pass is read the same way, but what it passes only excludes:
+neither the prefix length guard nor the non-global filter applies there, and
+`+all` or a matching `exists` there excludes every address. An exclusion whose
+senders cannot be listed (see [What cannot be listed](#not-listable)) cannot be
+taken out; when it comes before a mechanism that adds networks, `spf-grabber`
+warns once per domain that the list may be broader than the policy. An
+exclusion that may take out more than the policy does, such as an include that
+does not pass and whose target holds such an exclusion itself, warns that the
+list may lack senders.
 
 |                    Term                    | What spf-grabber does |
 | ------------------------------------------ | --------------------- |
 | `ip4:ADDR[/LEN]`, `ip6:ADDR[/LEN]`         | Checks the network and adds it. |
 | `a[:NAME][/LEN4][//LEN6]`                  | Looks up the A and AAAA records of NAME, by default of the domain whose record is read, and adds each address with the given prefix lengths. |
 | `mx[:NAME][/LEN4][//LEN6]`                 | Looks up the MX records of NAME, then the A and AAAA records of every mail exchanger, and adds them as for `a`. A null MX (`0 .`) adds nothing. |
-| `include:NAME`                             | Reads the policy of NAME and adds its networks. |
+| `include:NAME`                             | Reads the policy of NAME and adds the networks for which it passes. |
 | `redirect=NAME`                            | Reads the policy of NAME in place of the current one, after all mechanisms, when the record has no `all`. |
 | `-all`, `~all`, `?all`                     | Ends the record. Later terms and `redirect` are not read. |
-| `all`, `+all`                              | Fails the domain: the policy authorizes every address. |
+| `all`, `+all`                              | Fails the domain: the policy authorizes every address. In the target of an include that does not pass, it matches every address instead, so that include excludes them all. |
 | `exists:NAME`                              | Looks up the A record of NAME, also for IPv6 senders. Without one, it matches no sender and adds nothing. With one, it matches every sender: without a qualifier or with `+`, it fails the domain as `+all` does; with `-`, `~` or `?`, it ends the record as `-all` does. |
-| `ptr[:NAME]`                               | Warns and adds nothing; with `--strict`, fails the domain. |
+| `ptr[:NAME]`                               | A passing one warns and adds nothing, or with `--strict` fails the domain. One that does not pass is an exclusion that cannot be taken out. |
 | `exp=...` and other `name=value` modifiers | Ignored.              |
 | Anything else                              | Fails the domain with a syntax error that quotes the term. |
 
@@ -125,8 +135,8 @@ RFC 7208 section 4.6.4 limits a policy to 10 terms that cause DNS lookups
 (`include`, `a`, `mx`, `ptr`, `exists` and `redirect`), to 2 void lookups (an
 answer with NXDOMAIN or without a record of the requested type), and to 10 MX
 names per `mx`. `spf-grabber` counts them per domain given on the command line,
-across all includes and redirects. A term counts even when it is skipped for its
-qualifier or for a macro. A domain that is included twice is evaluated once and
+across all includes and redirects. A term counts even when it is skipped for a
+macro. A domain that is included twice is evaluated once and
 counted twice; when `%{v}` led to it for one family only, it is evaluated again
 for the other. Void lookups of `a`, and all lookups behind a term with `%{v}`,
 count separately for IPv4 and IPv6, because an SPF check queries only for the
@@ -136,8 +146,9 @@ them exceeds a limit.
 A violation is a warning by default, because SPF checkers differ and mail from
 such senders often still arrives. With `--strict` it fails the domain.
 Independent of `--strict`, more than 100 lookups or more than 100 MX names for
-one domain, counted for both families together, a recursion deeper than 20
-levels and an include or redirect loop always fail the domain.
+one domain, counted for both families together, more than 10000 networks in
+the list of one domain, a recursion deeper than 20 levels and an include or
+redirect loop always fail the domain.
 
 
 ### What cannot be listed<a id="not-listable"></a>
@@ -157,8 +168,8 @@ No tool can turn these terms into a list. `spf-grabber` warns and adds nothing
 for them, so their senders are missing from the list. With `--strict`, such a
 term fails the domain instead.
 
-Exclusions with `-`, `~` or `?` cannot be represented either; the list then
-holds addresses that the policy rejects.
+An exclusion through such a term cannot be taken out of the list either, so
+the list may then hold addresses that the policy rejects.
 
 
 ## Requirements<a id="requirements"></a>
@@ -258,8 +269,8 @@ and `--name=VALUE`, and `--` ends the options.
   -k, --keep-going          Skip domains whose policy fails permanently
                             instead of failing the whole run.
       --strict              Treat RFC 7208 processing-limit violations, and
-                            terms whose senders cannot be listed, such as ptr,
-                            as permanent failures instead of warnings.
+                            passing terms whose senders cannot be listed, such
+                            as ptr, as permanent failures instead of warnings.
   -r, --resolver ADDRESS    Query this DNS server instead of the system
                             resolver.
       --timeout SECONDS     Timeout of each attempt of a query (default 5).
@@ -484,8 +495,11 @@ printf '%s\n' example.com example.org | spf-grabber --domains-file -
 
 ## Limitations<a id="limitations"></a>
 
-- Exclusions with `-`, `~` and `?` cannot be represented, so the list may hold
-  addresses that the policy rejects. `spf-grabber` warns when this can happen.
+- An exclusion through `ptr` or through a macro that depends on the connection
+  cannot be taken out of the list, so the list may then hold addresses that the
+  policy rejects. Inside the target of an include that does not pass, such an
+  exclusion can also make the list lack senders. `spf-grabber` warns when this
+  can happen.
 - Senders that a policy authorizes through `ptr` or through a macro that depends
   on the connection, such as `%{i}`, are missing from the list, because DNS
   cannot enumerate them (see [What cannot be listed](#not-listable)). With
@@ -499,8 +513,7 @@ printf '%s\n' example.com example.org | spf-grabber --domains-file -
 - A real SPF check evaluates one connection and stops at the first mechanism
   that matches. `spf-grabber` counts the lookups of the whole record, as for a
   sender that no mechanism matches, so a limit warning can concern senders that
-  a real check accepts before it reaches the limit. Mechanisms that do not pass
-  are not queried, apart from `exists`, so their void lookups are not counted.
+  a real check accepts before it reaches the limit.
 - `--output` needs `mv -T` (GNU coreutils or BusyBox) and refuses a symbolic
   link as FILE. On file systems with names of up to 255 bytes, such as ext4,
   XFS and Btrfs, the name of FILE can have at most 243 bytes, because the name

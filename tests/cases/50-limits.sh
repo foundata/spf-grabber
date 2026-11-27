@@ -49,14 +49,22 @@ expect_out
 expect_err 'more than 10 DNS lookups (RFC 7208 section 4.6.4), a permanent failure with --strict'
 end
 
-begin 'limits: lookups skipped for a macro or a qualifier still count'
-policy='v=spf1 a:%{l}.x mx:%{l}.x include:%{l}.x exists:%{i}.x ptr -a ~mx ?include:x.example.net'
+begin 'limits: terms skipped for a macro count as lookups, like the looked-up exclusions'
+policy='v=spf1 a:%{l}.x mx:%{l}.x include:%{l}.x exists:%{i}.x ptr -a ~mx ?include:%{l}.example.net'
 policy+=' -exists:x -ptr:x a:%{s} ip4:45.67.89.4 ~all'
 record "${policy}"
 run example.com
 expect_rc 0
 expect_out '45.67.89.4'
 expect_err 'more than 10 DNS lookups'
+end
+
+begin 'limits: void lookups of mechanisms that do not pass count'
+record 'v=spf1 -a:v1.example.net ~mx:v2.example.net ?a:v3.example.net ip4:45.67.89.4 -all'
+run example.com
+expect_rc 0
+expect_out '45.67.89.4'
+expect_err 'example.com: more than 2 void lookups (RFC 7208 section 4.6.4)'
 end
 
 begin 'limits: two void lookups are within the limit'

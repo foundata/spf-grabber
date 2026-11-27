@@ -24,12 +24,22 @@ and the project adheres to
 
 ### Changed
 
+- Exclusions are taken out of the list: a mechanism with `-`, `~` or `?` is
+  looked up like any other, and the later mechanisms of its record add only
+  what it does not match, because the first match decides. A network that holds
+  an excluded one is split into the networks outside it. The warning that the
+  list may be broader than the policy remains for exclusions whose senders
+  cannot be listed, and a new warning says when an exclusion may take out too
+  much. The target of an include that does not pass only excludes, without the
+  prefix length guard and the non-global filter. With these lookups, their void
+  lookups count, a temporary DNS failure ends the run with exit status 4, and a
+  `-include` of a domain without an SPF record fails the domain, as an
+  `include` does. More than 10000 networks in the list of one domain always
+  fail it.
 - An `exists` whose name needs no concrete sender is looked up instead of
   skipped with a warning. Without an A record it matches no sender. With one it
   matches every sender: it fails the domain as `+all` does, or ends the record
-  as `-all` does when its qualifier is `-`, `~` or `?`. Since an `exists` that
-  does not pass is looked up too, its void lookup counts, and a temporary DNS
-  failure of that lookup ends the run with exit status 4.
+  as `-all` does when its qualifier is `-`, `~` or `?`.
 - `-4` and `-6` evaluate the policies for that address family only, instead of
   filtering the output: the address lookups, the networks and the limits of the
   other family are left out, so a failure that concerns only the other family
@@ -45,9 +55,6 @@ and the project adheres to
 - With `--output`, the temporary file is created for the write and removed
   again right after the check before the DNS queries, so a `SIGKILL` during the
   queries no longer leaves it next to the output file.
-- The warning that the list may be broader than the policy no longer appears
-  when the exclusion can only match senders of the other address family, such
-  as `-ip6:...` before `ip4:...`.
 
 
 ## [2.0.0] - 2026-11-27
