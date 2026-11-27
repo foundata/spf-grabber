@@ -198,7 +198,7 @@ ${_trap_stack}}"
 # Options:
 #   -r  Required mode: exit with error if any command is missing.
 # Arguments:
-#   $@ - Command names to check.
+#   $@ - Command names to check. A name that starts with "-" counts as missing.
 # Outputs:
 #   An error message to STDERR for a missing command in required mode.
 # Returns:
@@ -212,8 +212,12 @@ check_cmd() {
     shift
   fi
   for _check_cmd_name in "$@"; do
-    # no "--": checkbashisms rejects it, and command names never start with "-"
-    command -v "${_check_cmd_name}" >/dev/null 2>&1 && continue
+    # A name that starts with "-" would be an option to command -v (and
+    # checkbashisms rejects "command -v --"); no command has such a name.
+    case "${_check_cmd_name}" in
+      -*) ;;
+      *) command -v "${_check_cmd_name}" >/dev/null 2>&1 && continue ;;
+    esac
     [ "${_check_cmd_required}" = '1' ] || return 1
     msg -e "required command not found: ${_check_cmd_name}"
     exit 1

@@ -153,6 +153,12 @@ expect_rc 1
 expect_err "cannot run '/nonexistent/dig'" 'bind9-dnsutils or bind-utils'
 end
 
+begin 'a dig name that starts with a dash is a missing executable'
+SPF_GRABBER_DIG='-p' run example.com
+expect_rc 1
+expect_err "cannot run '-p'"
+end
+
 begin 'long options take the value after = or as the next argument'
 record 'v=spf1'
 run --min-entries=0 example.com
