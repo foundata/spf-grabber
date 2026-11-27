@@ -342,10 +342,11 @@ deduplicated and sorted, IPv4 before IPv6.
                             lines and text after '#' are ignored; '-' reads
                             standard input. May be given more than once.
   -o, --output FILE         Write the list to FILE instead of standard output,
-                            atomically; an unchanged list leaves FILE as it is.
-      --mode MODE           Octal permission bits for a newly created output
-                            file (default 0644). An existing file keeps its
-                            mode unless --mode is given.
+                            atomically; an unchanged list leaves the content
+                            and modification time of FILE as they are.
+      --mode MODE           Octal permission bits for the output file, also an
+                            existing one (default: 0644 for a new file, the
+                            current mode for an existing one). Needs --output.
   -4, --ipv4-only           Print IPv4 networks only.
   -6, --ipv6-only           Print IPv6 networks only.
       --cidr                Always print a prefix length, also for single
@@ -1317,6 +1318,7 @@ parse_args() {
       -f | --domains-file) domain_files+=("${value}") ;;
       -o | --output)
         [ -n "${value}" ] || usage_error 'the output file name is empty'
+        [ "${value}" != '-' ] || usage_error "'-' is no output file; without --output the list goes to standard output"
         opt_output="${value}"
         ;;
       --mode)
@@ -1357,6 +1359,7 @@ parse_args() {
     esac
   done
   if [ "${opt_ipv4}" -eq 1 ] && [ "${opt_ipv6}" -eq 1 ]; then usage_error 'options -4 and -6 exclude each other'; fi
+  if [ -n "${opt_mode}" ] && [ -z "${opt_output}" ]; then usage_error 'option --mode needs --output'; fi
   # By default the list may cover four networks of the minimum prefix length.
   : "${opt_total4:=$((opt_min4 > 8 ? 6 : (opt_min4 > 2 ? opt_min4 - 2 : 0)))}"
   : "${opt_total6:=$((opt_min6 > 16 ? 14 : (opt_min6 > 2 ? opt_min6 - 2 : 0)))}"

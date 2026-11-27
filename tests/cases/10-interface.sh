@@ -79,6 +79,8 @@ invalid character|exa!mple.com|invalid domain 'exa!mple.com'
 invalid mode|--mode 999 example.com|invalid mode '999'
 symbolic mode|--mode u=rw example.com|invalid mode 'u=rw'
 five-digit mode|--mode 06444 example.com|invalid mode '06444'
+mode without output|--mode 0600 example.com|option --mode needs --output
+output to -|-o - example.com|'-' is no output file; without --output the list goes to standard output
 min-prefix4 too long|--min-prefix4 33 example.com|invalid value '33' for --min-prefix4
 min-prefix4 leading zero|--min-prefix4=08 example.com|invalid value '08' for --min-prefix4
 min-prefix6 too long|--min-prefix6 129 example.com|invalid value '129' for --min-prefix6

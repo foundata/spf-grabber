@@ -203,10 +203,11 @@ options.
                             lines and text after '#' are ignored; '-' reads
                             standard input. May be given more than once.
   -o, --output FILE         Write the list to FILE instead of standard output,
-                            atomically; an unchanged list leaves FILE as it is.
-      --mode MODE           Octal permission bits for a newly created output
-                            file (default 0644). An existing file keeps its
-                            mode unless --mode is given.
+                            atomically; an unchanged list leaves the content
+                            and modification time of FILE as they are.
+      --mode MODE           Octal permission bits for the output file, also an
+                            existing one (default: 0644 for a new file, the
+                            current mode for an existing one). Needs --output.
   -4, --ipv4-only           Print IPv4 networks only.
   -6, --ipv6-only           Print IPv6 networks only.
       --cidr                Always print a prefix length, also for single
