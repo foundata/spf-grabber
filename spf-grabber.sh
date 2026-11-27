@@ -275,7 +275,7 @@ opt_keep_going='0' opt_strict='0' opt_resolver='' opt_timeout='5' opt_tries='3'
 opt_quiet='0' opt_verbose='0'
 
 # Run state
-dig_bin='' dig_out='' dig_pid='' tmp_file='' out_dir='' out_base=''
+dig_bin='' dig_pid='' tmp_file='' out_dir='' out_base=''
 domains=() domain_args=() domain_files=() result=() ng4=() ng6=()
 declare -A domain_seen=() all_nets=() dns_cache=() dns_void=()
 
@@ -595,7 +595,7 @@ net_covers() {
 ###
 # Query DNS, once per name and type for the whole run.
 # Globals:
-#   dig_bin, dig_out, opt_resolver, opt_timeout, opt_tries - Read.
+#   dig_bin, opt_resolver, opt_timeout, opt_tries - Read.
 #   dig_pid - Set to the running dig, so that a signal can stop it.
 #   dns_cache, dns_void - Answers of this run, read and extended.
 #   dns_rr - Set to the data of the answer records of the queried type.
@@ -608,8 +608,8 @@ net_covers() {
 #   Writes info lines to STDERR. Exits with status 4 after an error on a
 #   temporary failure.
 dns_query() {
-  local key="${3} ${2}" out='' rc='' line='' rtype='' rdata='' status='' flags=''
-  local -a cmd=()
+  local key="${3} ${2}" dig_fd='' rc='' line='' rtype='' rdata='' status='' flags=''
+  local -a cmd=() lines=()
   dns_rr=()
   if [ -n "${dns_void[${key}]+set}" ]; then
     dns_isvoid="${dns_void[${key}]}"
@@ -619,16 +619,20 @@ dns_query() {
   fi
   cmd=("${dig_bin}" -r +noall +comments +answer "+time=${opt_timeout}" "+tries=${opt_tries}")
   if [ -n "${opt_resolver}" ]; then cmd+=("@${opt_resolver}"); fi
-  # wait, unlike a command substitution, lets a signal trap run at once
-  "${cmd[@]}" -t "${3}" -q "${2}." >|"${dig_out}" 2>/dev/null &
+  # Unlike a command substitution, a process substitution lets a signal trap
+  # run at once: mapfile and wait return when a trapped signal arrives.
+  # shellcheck disable=SC2312 # wait collects dig's exit status below
+  exec {dig_fd}< <(exec "${cmd[@]}" -t "${3}" -q "${2}." 2>/dev/null)
   dig_pid="$!"
-  wait "${dig_pid}"
+  mapfile -t -u "${dig_fd}" lines
+  exec {dig_fd}<&-
+  # 2>/dev/null: no job report of Bash's own when dig dies of a signal
+  wait "${dig_pid}" 2>/dev/null
   rc="$?"
   dig_pid=''
-  out="$(<"${dig_out}")"
   # Comment lines carry the response code; the answer section can also hold
   # records of other types such as CNAME.
-  while IFS= read -r line; do
+  for line in "${lines[@]}"; do
     case "${line}" in
       ';; ->>HEADER<<-'*) status="${line#*status: }" status="${status%%,*}" ;;
       ';; flags:'*) flags="${line#;; flags:}" flags=" ${flags%%;*} " ;;
@@ -638,7 +642,7 @@ dns_query() {
         if [ "${rtype}" = "${3}" ]; then dns_rr+=("${rdata}"); fi
         ;;
     esac
-  done <<<"${out}"
+  done
   # dig exits with status 9 when no server replied. A server that does not
   # recurse answers with a referral, which is no statement about the name.
   if [ "${rc}" -ne 0 ]; then
@@ -1382,8 +1386,8 @@ parse_args() {
 # Globals:
 #   SPF_GRABBER_DIG, NON_GLOBAL4, NON_GLOBAL6, domain_args, domain_files,
 #   domains, result, opt_* - Read.
-#   dig_bin, dig_out, ng4, ng6 - Set.
-#   tmp_file, dig_out, dig_pid - Removed or stopped on every exit path.
+#   dig_bin, ng4, ng6 - Set.
+#   tmp_file, dig_pid - Removed or stopped on every exit path.
 # Arguments:
 #   $@ - Command-line arguments.
 # Outputs:
@@ -1394,8 +1398,6 @@ main() {
   local domain='' file='' path='' what='' range='' skipped='0'
   # shellcheck disable=SC2016 # expanded when the stack runs
   trap_stack push 'if [ -n "${tmp_file}" ]; then rm -f -- "${tmp_file}"; fi'
-  # shellcheck disable=SC2016 # expanded when the stack runs
-  trap_stack push 'if [ -n "${dig_out}" ]; then rm -f -- "${dig_out}"; fi'
   # shellcheck disable=SC2016 # expanded when the stack runs
   trap_stack push 'if [ -n "${dig_pid}" ]; then kill -- "${dig_pid}" 2>/dev/null; fi'
   parse_args "$@"
@@ -1410,10 +1412,10 @@ main() {
   dig_bin="${SPF_GRABBER_DIG:-dig}"
   check_cmd "${dig_bin}" \
     || die 1 "cannot run '${dig_bin}': install dig (bind9-dnsutils or bind-utils) or set SPF_GRABBER_DIG"
-  require_cmd 'mktemp'
-  if [ -n "${opt_output}" ]; then check_output; fi
-  dig_out="$(mktemp)" || dig_out=''
-  [ -n "${dig_out}" ] || die 1 "cannot create a temporary file in '${TMPDIR:-/tmp}'"
+  if [ -n "${opt_output}" ]; then
+    require_cmd 'mktemp'
+    check_output
+  fi
   for range in "${NON_GLOBAL4[@]}"; do
     ipv4_parse "${range%/*}"
     ng4+=("${ret} ${range#*/}")

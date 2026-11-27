@@ -301,7 +301,7 @@ before any DNS query.
 | Status | Meaning |
 | ------ | ------- |
 | 0      | Success. The list was printed or written, or FILE already held it. |
-| 1      | A domain's policy failed permanently, or the result violates a guard such as `--min-entries`. Nothing was written. Problems with the output directory or the output file, a missing `dig` or `mktemp`, and an unusable `TMPDIR` also end with 1. |
+| 1      | A domain's policy failed permanently, or the result violates a guard such as `--min-entries`. Nothing was written. Problems with the output directory or the output file, a missing `dig`, or a missing `mktemp` with `--output` also end with 1. |
 | 2      | Usage error. Nothing was queried or written. |
 | 3      | `--keep-going` skipped at least one domain. The list of the other domains was written. |
 | 4      | A DNS query failed temporarily: timeout, no reply, `SERVFAIL`, `REFUSED`, another response code, or an answer from a server that does not offer recursion. Nothing was written, also with `--keep-going`, so that an outage never shrinks a published list. |

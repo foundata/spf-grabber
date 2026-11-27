@@ -128,19 +128,19 @@ cat >"${WORK}/bin/slow-dig" <<EOF
 #!/usr/bin/env bash
 # Stand-in for dig: answers like tests/fake-dig, but only after 3 seconds.
 set -u
-: >"${WORK}/dig-started"
+printf '%s\n' "\$\$" >"${WORK}/dig-pid"
 sleep 3
-: >"${WORK}/dig-finished"
 exec "${SPF_GRABBER_DIG}" "\$@"
 EOF
 "${REAL_CHMOD}" 0755 -- "${WORK}/bin/slow-dig"
-rm -f -- "${WORK}/dig-started" "${WORK}/dig-finished"
+rm -f -- "${WORK}/dig-pid"
 SPF_GRABBER_DIG="${WORK}/bin/slow-dig" "${TOOL}" example.com >"${WORK}/stdout" 2>"${WORK}/stderr" &
 pid="$!"
 for ((n = 0; n < 200; n++)); do
-  if [ -e "${WORK}/dig-started" ]; then break; fi
+  if [ -s "${WORK}/dig-pid" ]; then break; fi
   sleep 0.05
 done
+slurp "${WORK}/dig-pid" && dig_pid="${ret%$'\n'}"
 start="${SECONDS}"
 kill -TERM "${pid}"
 wait "${pid}"
@@ -148,16 +148,13 @@ wait "${pid}"
 rc="$?"
 expect_rc 143
 if [ "$((SECONDS - start))" -ge 2 ]; then problem 'the run waited for dig'; fi
-sleep 4
-if [ -e "${WORK}/dig-finished" ]; then problem 'dig kept running'; fi
-end
-
-begin 'an unusable TMPDIR is exit status 1 before any DNS query'
-simple_zone
-TMPDIR='/nonexistent' run example.com
-expect_rc 1
-expect_err "cannot create a temporary file in '/nonexistent'"
-expect_query_count 0
+for ((n = 0; n < 20; n++)); do
+  if ! kill -0 "${dig_pid}" 2>/dev/null; then break; fi
+  sleep 0.05
+done
+if kill -0 "${dig_pid}" 2>/dev/null; then problem 'dig kept running'; fi
+slurp "${WORK}/stderr" && err="${ret}"
+expect_no_err 'line '
 end
 
 begin 'every query name carries a trailing dot'
