@@ -18,8 +18,9 @@ and the project adheres to
 
 - `--domains-file` reads domains from a file or standard input.
 - `--output` writes the list to a file atomically and removes its temporary
-  file when the run ends, also on `SIGHUP`, `SIGINT` and `SIGTERM`; `--mode`
-  sets the mode of a new file.
+  file when the run ends, also on `SIGHUP`, `SIGINT` and `SIGTERM`. A new list
+  keeps the mode, the ACLs and, where allowed, the owner and group of an
+  existing file; `--mode` sets the mode, also of an existing or unchanged file.
 - `--cidr` prints a prefix length for single addresses too.
 - Warnings when a policy exceeds the RFC 7208 processing limits; `--strict`
   turns them into failures.

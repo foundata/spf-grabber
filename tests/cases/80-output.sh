@@ -155,6 +155,31 @@ expect_err "the output directory '${OUT_DIR}/ro' is not writable"
 expect_query_count 0
 end
 
+begin '--output: an unreadable existing file without --mode is exit status 1 before any DNS query'
+simple_zone
+printf '%s\n' 'old' >"${OUT_DIR}/list.txt"
+"${REAL_CHMOD}" 0200 -- "${OUT_DIR}/list.txt"
+run -o "${OUT_DIR}/list.txt" example.com
+expect_rc 1
+expect_err "cannot read the output '${OUT_DIR}/list.txt' to keep its mode; make it readable or give --mode"
+expect_query_count 0
+run -o "${OUT_DIR}/list.txt" --mode 0644 example.com
+expect_rc 0
+expect_mode "${OUT_DIR}/list.txt" 644
+expect_file "${OUT_DIR}/list.txt" '45.67.89.0/24' '2a0f:1234:5678::/48'
+end
+
+begin '--output: an inherited noclobber does not stop the write'
+simple_zone
+printf '%s\n' 'old' >"${OUT_DIR}/list.txt"
+env SHELLOPTS=noclobber "${TOOL}" -o "${OUT_DIR}/list.txt" example.com >"${WORK}/stdout" 2>"${WORK}/stderr"
+# shellcheck disable=SC2034 # read by expect_rc in tests/run.sh
+rc="$?"
+expect_rc 0
+expect_file "${OUT_DIR}/list.txt" '45.67.89.0/24' '2a0f:1234:5678::/48'
+expect_files 'list.txt'
+end
+
 begin '--output: a directory or a symbolic link is not replaced'
 simple_zone
 mkdir -- "${OUT_DIR}/dir"
@@ -187,27 +212,30 @@ end
 begin '--output: a signal while the temporary file exists removes it'
 simple_zone
 printf '%s\n' 'old' >"${OUT_DIR}/list.txt"
-cat >"${WORK}/bin/chmod" <<EOF
+real_cp="$(command -v cp)"
+cat >"${WORK}/bin/cp" <<EOF
 #!/usr/bin/env bash
-: >"${WORK}/chmod-started"
-while [ ! -e "${WORK}/chmod-release" ]; do sleep 0.05; done
-exec "${REAL_CHMOD}" "\$@"
+# Stand-in for cp: waits until the test releases it, then runs the real cp.
+set -u
+: >"${WORK}/cp-started"
+while [ ! -e "${WORK}/cp-release" ]; do sleep 0.05; done
+exec "${real_cp}" "\$@"
 EOF
-"${REAL_CHMOD}" 0755 "${WORK}/bin/chmod"
-rm -f -- "${WORK}/chmod-started" "${WORK}/chmod-release"
+"${REAL_CHMOD}" 0755 -- "${WORK}/bin/cp"
+rm -f -- "${WORK}/cp-started" "${WORK}/cp-release"
 PATH="${WORK}/bin:${PATH}" "${TOOL}" -o "${OUT_DIR}/list.txt" example.com >"${WORK}/stdout" 2>"${WORK}/stderr" &
 pid="$!"
 for ((n = 0; n < 200; n++)); do
-  if [ -e "${WORK}/chmod-started" ]; then break; fi
+  if [ -e "${WORK}/cp-started" ]; then break; fi
   sleep 0.05
 done
 during=("${OUT_DIR}"/*)
 kill -TERM "${pid}"
-: >"${WORK}/chmod-release"
+: >"${WORK}/cp-release"
 wait "${pid}"
 rc="$?"
 expect_rc 143
-if [ "${#during[@]}" -ne 2 ]; then problem "no temporary file while chmod ran: ${during[*]##*/}"; fi
+if [ "${#during[@]}" -ne 2 ]; then problem "no temporary file while cp ran: ${during[*]##*/}"; fi
 expect_file "${OUT_DIR}/list.txt" 'old'
 expect_files 'list.txt'
 end

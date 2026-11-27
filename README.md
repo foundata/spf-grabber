@@ -140,8 +140,9 @@ rejects.
 - Bash 4.4 or newer. The script checks the version when it starts.
 - `dig` from BIND 9, tested with 9.18. The environment variable
   `SPF_GRABBER_DIG` names another executable.
-- GNU coreutils: `sort`, `mktemp`, `mv`, `chmod`, `rm` and `cat`. `--output`
-  uses `mv -T` and `chmod --reference`, which are GNU options.
+- GNU coreutils: `sort`, `mktemp`, `mv`, `cp`, `chmod`, `rm`, `cat`, `head` and
+  `tail`, as well as `grep`. `--output` uses `mv -T`, a GNU option that BusyBox
+  has as well.
 - A DNS resolver, preferably one that validates DNSSEC (see
   [Security notes](#security-notes)).
 
@@ -278,10 +279,13 @@ guards. It then writes the list to a temporary file in the directory of FILE,
 named `.FILE.` followed by random characters, sets its mode and renames it over
 FILE. A reader sees the old or the new list, never a partial one. When the list
 equals the content of FILE, the file stays untouched and keeps its modification
-time; only `--mode` is applied to it. The temporary file is removed on every
-exit path, including `SIGHUP`, `SIGINT` and `SIGTERM`, but not `SIGKILL`. A
-missing or unwritable directory, or a FILE that exists and is not a regular
-file, such as a symbolic link, is an error before any DNS query.
+time; only `--mode` is applied to it. Without `--mode`, a new list keeps the
+mode of the existing FILE, and its owner and group where the user may set them.
+The temporary file is removed on every exit path, including `SIGHUP`, `SIGINT`
+and `SIGTERM`, but not `SIGKILL`. A missing or unwritable directory, a FILE
+that exists and is not a regular file, such as a symbolic link, and an
+existing FILE that cannot be read while `--mode` is not given are errors
+before any DNS query.
 
 
 ## Exit status<a id="exit-status"></a>
@@ -433,9 +437,11 @@ printf '%s\n' example.com example.org | spf-grabber --domains-file -
   very large networks for the same reason, and `--max-total4` and
   `--max-total6` refuse a list whose many smaller networks add up to a very
   large part of the address space.
-- A replacement output file belongs to the user who runs `spf-grabber`; the mode
-  of an existing file is kept, its owner, group, ACLs and extended attributes
-  are not.
+- A replacement output file takes the mode, the ACLs and, as far as the user
+  who runs `spf-grabber` may set them, the owner and group of the existing
+  file. Set-user-ID and set-group-ID bits stay only when root runs `spf-grabber`
+  or `--mode` sets them; extended attributes and SELinux labels are not kept.
+  A new file, and with `--mode` every replacement, belongs to this user.
 
 
 ## Limitations<a id="limitations"></a>
@@ -452,7 +458,8 @@ printf '%s\n' example.com example.org | spf-grabber --domains-file -
   the public view, or leave that domain out.
 - The void lookup limit is approximated for both address families, since a real
   SPF check queries only one.
-- `--output` needs GNU coreutils and refuses a symbolic link as FILE.
+- `--output` needs `mv -T` (GNU coreutils or BusyBox) and refuses a symbolic
+  link as FILE.
 - The parser of the `dig` output is tested with captured output of BIND 9.18.
 - Only ASCII domain names are accepted; pass internationalized names in A-label
   form.

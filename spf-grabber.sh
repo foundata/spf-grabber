@@ -1184,12 +1184,16 @@ write_list() {
   fi
   tmp_file="$(mktemp -- "${out_dir}/.${out_base}.XXXXXXXXXX")" || tmp_file=''
   [ -n "${tmp_file}" ] || fail "cannot create a temporary file in '${out_dir}'" || return
-  printf '%s' "${content}" >"${tmp_file}" || fail "cannot write '${tmp_file}'" || return
+  # cp -p gives the temporary file the mode, and where allowed the owner and
+  # group, of the existing file before the new content replaces its content.
+  if [ -z "${opt_mode}" ] && [ -e "${opt_output}" ]; then
+    cp -p -- "${opt_output}" "${tmp_file}" || fail "cannot write '${tmp_file}'" || return
+  fi
+  # >| also replaces the file under an inherited noclobber
+  printf '%s' "${content}" >|"${tmp_file}" || fail "cannot write '${tmp_file}'" || return
   if [ -n "${opt_mode}" ]; then
     chmod -- "${opt_mode}" "${tmp_file}"
-  elif [ -e "${opt_output}" ]; then
-    chmod --reference="${opt_output}" -- "${tmp_file}"
-  else
+  elif [ ! -e "${opt_output}" ]; then
     chmod -- 0644 "${tmp_file}"
   fi || fail "cannot set the mode of '${tmp_file}'" || return
   mv -f -T -- "${tmp_file}" "${opt_output}" || fail "cannot rename '${tmp_file}' to '${opt_output}'" || return
@@ -1213,6 +1217,9 @@ check_output() {
   if [ ! -w "${out_dir}" ] || [ ! -x "${out_dir}" ]; then die 1 "the output directory '${out_dir}' is not writable"; fi
   if [ -z "${out_base}" ] || [ -L "${opt_output}" ] || { [ -e "${opt_output}" ] && [ ! -f "${opt_output}" ]; }; then
     die 1 "the output '${opt_output}' is not a regular file"
+  fi
+  if [ -z "${opt_mode}" ] && [ -e "${opt_output}" ] && [ ! -r "${opt_output}" ]; then
+    die 1 "cannot read the output '${opt_output}' to keep its mode; make it readable or give --mode"
   fi
 }
 
