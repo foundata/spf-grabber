@@ -289,7 +289,7 @@ t_kind='' t_pass='1' t_name='' t_addr='' t_len4='' t_len6=''
 # Globals:
 #   opt_quiet, opt_verbose - Read.
 # Arguments:
-#   $@ - Message.
+#   $@ - Message; for die, $1 is the exit status and the rest the message.
 # Outputs:
 #   Writes the message to STDERR.
 # Returns:
@@ -407,8 +407,8 @@ is_decimal() {
 # Returns:
 #   0 if the name is valid, else 1.
 is_hostname() {
-  local label
-  local -a labels
+  local label=''
+  local -a labels=()
   case "${1}" in '' | *[!A-Za-z0-9_.-]* | .* | *. | *..*) return 1 ;; *) ;; esac
   [ "${#1}" -le 253 ] || return 1
   IFS='.' read -r -a labels <<<"${1}"
@@ -424,8 +424,8 @@ is_hostname() {
 # Returns:
 #   0 if the address is valid, else 1.
 ipv4_parse() {
-  local octet
-  local -a octets
+  local octet=''
+  local -a octets=()
   case "${1}" in *[!0-9.]* | .* | *. | *..*) return 1 ;; *) ;; esac
   IFS='.' read -r -a octets <<<"${1}"
   [ "${#octets[@]}" -eq 4 ] || return 1
@@ -447,8 +447,8 @@ ipv4_parse() {
 # Returns:
 #   0 if the address is valid, else 1.
 ipv6_parse() {
-  local addr="${1}" head tail colons fill='0' n='0' group
-  local -a groups
+  local addr="${1}" head='' tail='' colons='' fill='0' n='0' group=''
+  local -a groups=()
   case "${addr}" in '' | *[!0-9A-Fa-f:.]* | *:::* | *::*::* | :[!:]* | *[!:]:) return 1 ;; *) ;; esac
   tail="${addr##*:}"
   if [ "${tail}" != "${tail#*.}" ]; then
@@ -481,7 +481,7 @@ ipv6_parse() {
 # Arguments:
 #   $1 - Prefix length.
 ipv6_mask() {
-  local i bits
+  local i='' bits=''
   for i in 0 1 2 3 4 5 6 7; do
     bits="$((${1} - i * 16))" && bits="$((bits < 0 ? 0 : (bits > 16 ? 16 : bits)))"
     ip6[i]="$((ip6[i] & (0xFFFF << (16 - bits)) & 0xFFFF))"
@@ -497,7 +497,7 @@ ipv6_mask() {
 # Arguments:
 #   None
 ipv6_format() {
-  local i hex best='-1' best_len='1' run='0'
+  local i='' hex='' best='-1' best_len='1' run='0'
   for i in 0 1 2 3 4 5 6 7; do
     run="$(((run + 1) * (ip6[i] == 0)))"
     if [ "${run}" -gt "${best_len}" ]; then best="$((i - run + 1))" best_len="${run}"; fi
@@ -530,7 +530,7 @@ ipv6_format() {
 # Returns:
 #   0 if the address and the prefix length are valid, else 1.
 net_parse() {
-  local len="${3}" net range rnet m hex before
+  local len="${3}" net='' range='' rnet='' m='' hex='' before=''
   net_nonglobal='0' net_cleared='0'
   if [ "${1}" = 4 ]; then
     : "${len:=32}"
@@ -574,7 +574,7 @@ net_parse() {
 # Returns:
 #   0 if the candidate covers the other network, else 1.
 net_covers() {
-  local a="${1:1}" b="${2:1}" len n r
+  local a="${1:1}" b="${2:1}" len='' n='' r=''
   len="$((10#${a#*/}))"
   [ "${len}" -le "$((10#${b#*/}))" ] || return 1
   n="$((len / 4))" r="$((len % 4))"
@@ -597,8 +597,8 @@ net_covers() {
 #   Writes info lines to STDERR. Exits with status 4 after an error on a
 #   temporary failure.
 dns_query() {
-  local key="${3} ${2}" out rc line rtype rdata status='' flags=''
-  local -a cmd
+  local key="${3} ${2}" out='' rc='' line='' rtype='' rdata='' status='' flags=''
+  local -a cmd=()
   dns_rr=()
   if [ -n "${dns_void[${key}]+set}" ]; then
     dns_isvoid="${dns_void[${key}]}"
@@ -651,7 +651,7 @@ dns_query() {
 # Arguments:
 #   $1 - Record data as printed by dig.
 txt_join() {
-  local rest="${1}" chunk code quoted='0' q='"' bs=$'\\'
+  local rest="${1}" chunk='' code='' quoted='0' q='"' bs=$'\\'
   ret=''
   while [ -n "${rest}" ]; do
     # Inside quotes only '"' and '\' are special, outside also whitespace.
@@ -692,8 +692,8 @@ txt_join() {
 # Returns:
 #   0 if expanded, 1 on a syntax error.
 spf_macro_d() {
-  local spec="${2}" digits keep reverse='0' delims='.' i n
-  local -a parts kept=()
+  local spec="${2}" digits='' keep='' reverse='0' delims='.' i='' n=''
+  local -a parts=() kept=()
   digits="${spec%%[!0-9]*}" spec="${spec:${#digits}}"
   case "${spec}" in [rR]*) reverse='1' spec="${spec:1}" ;; *) ;; esac
   if [ -n "${spec}" ]; then delims="${spec}"; fi
@@ -724,7 +724,7 @@ spf_macro_d() {
 #   0 if expanded, 1 if another macro needs a concrete sender, 2 on a syntax
 #   error.
 spf_expand() {
-  local rest="${1}" pct='%' status='0' spec
+  local rest="${1}" pct='%' status='0' spec=''
   ret=''
   while :; do
     ret+="${rest%%"${pct}"*}"
@@ -774,7 +774,7 @@ spf_target_name() {
 # Returns:
 #   0 if the term is valid, 1 on a syntax error.
 spf_parse_term() {
-  local body="${1}" lower rest
+  local body="${1}" lower='' rest=''
   t_kind='' t_pass='1' t_name='' t_addr='' t_len4='' t_len6=''
   case "${body}" in
     [A-Za-z]*([A-Za-z0-9_.-])=*)
@@ -927,8 +927,8 @@ spf_add() {
 #   1 on a permanent failure.
 spf_mech_addr() {
   local kind="${t_kind}" len4="${t_len4:-32}" len6="${t_len6:-128}" name="${2}"
-  local host rr family type len
-  local -a hosts answers void
+  local host='' rr='' family='' type='' len=''
+  local -a hosts=() answers=() void=()
   if [ -n "${t_name}" ]; then
     if ! spf_expand "${t_name}" "${2}"; then
       warn "${1}: '${3}' needs a concrete sender for its macro, it adds nothing"
@@ -987,7 +987,7 @@ spf_mech_addr() {
 # Returns:
 #   1 on a permanent failure.
 spf_descend() {
-  local sep=':' target chain lookups void4 void6
+  local sep=':' target='' chain='' lookups='' void4='' void6=''
   if [ "${5}" = 'redirect' ]; then sep='='; fi
   if ! spf_expand "${6}" "${2}"; then
     warn "${1}: '${5}${sep}${6}' needs a concrete sender for its macro, it adds nothing"
@@ -1026,8 +1026,8 @@ spf_descend() {
 # Returns:
 #   1 on a permanent failure.
 spf_eval() {
-  local ctx="${u_domain}${3}" record='' count='0' rr term redirect='' nonpass=''
-  local -a terms
+  local ctx="${u_domain}${3}" record='' count='0' rr='' term='' redirect='' nonpass=''
+  local -a terms=()
   dns_query "${ctx}" "${1}" 'TXT'
   if [ "${dns_isvoid}" -eq 1 ] && [ "${2}" -gt 0 ]; then spf_count "${ctx}" 0 1 1 || return 1; fi
   for rr in "${dns_rr[@]}"; do
@@ -1085,7 +1085,7 @@ spf_eval() {
 # Returns:
 #   1 on a permanent failure of the policy.
 eval_user_domain() {
-  local key
+  local key=''
   u_domain="${1}" u_lookups='0' u_void4='0' u_void6='0' u_mx_names='0'
   u_warn_lookups='0' u_warn_voids='0' u_warn_broader='0'
   u_nets=() u_stack=() u_done=()
@@ -1111,7 +1111,7 @@ eval_user_domain() {
 # Returns:
 #   1 if sort fails or the networks cover too many addresses.
 build_list() {
-  local sorted key text last='' outer='' total='0' bits len size limit="$((1 << 32))"
+  local sorted='' key='' text='' last='' outer='' total='0' bits='' len='' size='' limit="$((1 << 32))"
   result=()
   [ "${#all_nets[@]}" -gt 0 ] || return 0
   sorted="$(printf '%s\n' "${!all_nets[@]}" | sort)" || fail 'sort failed' || return
@@ -1238,7 +1238,7 @@ add_domain() {
 #   Writes a usage error to STDERR and exits with status 2 for an invalid
 #   domain.
 read_domain_lines() {
-  local line
+  local line=''
   while IFS= read -r line || [ -n "${line}" ]; do
     line="${line%%#*}"
     line="${line#"${line%%[![:space:]]*}"}"
@@ -1272,7 +1272,7 @@ opt_number() {
 #   Writes the help text or the version to STDOUT and exits; writes a usage
 #   error to STDERR and exits with status 2.
 parse_args() {
-  local arg name value has_value
+  local arg='' name='' value='' has_value=''
   while [ "$#" -gt 0 ]; do
     arg="${1}" has_value='0'
     shift
@@ -1359,7 +1359,7 @@ parse_args() {
 # Returns:
 #   Exits with a status documented in the help text.
 main() {
-  local domain file range skipped='0'
+  local domain='' file='' range='' skipped='0'
   # shellcheck disable=SC2016 # expanded when the stack runs
   trap_stack push 'if [ -n "${tmp_file}" ]; then rm -f -- "${tmp_file}"; fi'
   parse_args "$@"
