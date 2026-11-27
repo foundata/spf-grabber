@@ -14,7 +14,11 @@ and the project adheres to
 
 ## [Unreleased]
 
-- Nothing worth mentioning right now.
+### Fixed
+
+- With `--output`, the temporary file is created for the write and removed
+  again right after the check before the DNS queries, so a `SIGKILL` during the
+  queries no longer leaves it next to the output file.
 
 
 ## [2.0.0] - 2026-11-27

@@ -295,6 +295,45 @@ expect_file "${OUT_DIR}/list.txt" 'old'
 expect_files 'list.txt'
 end
 
+begin '--output: a SIGKILL during a DNS query leaves no temporary file'
+simple_zone
+printf '%s\n' 'old' >"${OUT_DIR}/list.txt"
+cat >"${WORK}/bin/dig" <<EOF
+#!/usr/bin/env bash
+# Stand-in for dig: records its process ID, waits until the test releases it,
+# then fails like dig without a reply.
+set -u
+printf '%s\n' "\$\$" >"${WORK}/dig-started"
+while [ ! -e "${WORK}/dig-release" ]; do sleep 0.05; done
+exit 9
+EOF
+"${REAL_CHMOD}" 0755 -- "${WORK}/bin/dig"
+rm -f -- "${WORK}/dig-started" "${WORK}/dig-release"
+SPF_GRABBER_DIG="${WORK}/bin/dig" "${TOOL}" -o "${OUT_DIR}/list.txt" example.com \
+  >"${WORK}/stdout" 2>"${WORK}/stderr" &
+pid="$!"
+for ((n = 0; n < 200; n++)); do
+  if [ -s "${WORK}/dig-started" ]; then break; fi
+  sleep 0.05
+done
+kill -KILL "${pid}"
+# 2>/dev/null: no job report of Bash's own for the killed process
+wait "${pid}" 2>/dev/null
+rc="$?"
+dig_pid=''
+if [ -s "${WORK}/dig-started" ]; then read -r dig_pid <"${WORK}/dig-started"; fi
+: >"${WORK}/dig-release"
+# The stand-in outlives the killed script; it must end before the next test.
+for ((n = 0; n < 200; n++)); do
+  if [ -z "${dig_pid}" ] || ! kill -0 "${dig_pid}" 2>/dev/null; then break; fi
+  sleep 0.05
+done
+expect_rc 137
+if [ -z "${dig_pid}" ]; then problem 'the dig stand-in did not start'; fi
+expect_file "${OUT_DIR}/list.txt" 'old'
+expect_files 'list.txt'
+end
+
 begin '--output: no temporary file remains after success, unchanged list and failure'
 simple_zone
 run -o "${OUT_DIR}/list.txt" example.com
@@ -303,6 +342,31 @@ run -o "${OUT_DIR}/list.txt" example.com
 expect_files 'list.txt'
 run -o "${OUT_DIR}/list.txt" example.net
 expect_rc 1
+expect_files 'list.txt'
+end
+
+begin '--output: a temporary file that cannot be created for the write keeps the old file'
+simple_zone
+printf '%s\n' 'old' >"${OUT_DIR}/list.txt"
+cat >"${WORK}/bin/mktemp" <<EOF
+#!/usr/bin/env bash
+# Stand-in for mktemp: the first call, the check before the DNS queries, runs
+# the real mktemp; every later call fails like mktemp on a full file system.
+set -u
+if [ ! -e "${WORK}/mktemp-called" ]; then
+  : >"${WORK}/mktemp-called"
+  exec "${REAL_MKTEMP}" "\$@"
+fi
+printf 'mktemp: failed to create file via template %s: No space left on device\n' "\${2:-}" >&2
+exit 1
+EOF
+"${REAL_CHMOD}" 0755 -- "${WORK}/bin/mktemp"
+rm -f -- "${WORK}/mktemp-called"
+PATH="${WORK}/bin:${PATH}" run -o "${OUT_DIR}/list.txt" example.com
+expect_rc 1
+expect_err "cannot create a temporary file in '${OUT_DIR}'"
+expect_queries 1 'example.com. TXT'
+expect_file "${OUT_DIR}/list.txt" 'old'
 expect_files 'list.txt'
 end
 

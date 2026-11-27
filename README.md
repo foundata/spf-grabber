@@ -282,10 +282,11 @@ messages name the domain given on the command line and the chain of includes and
 redirects that led to the failing record, for example
 `example.com > include:_spf.example.net`.
 
-With `--output`, `spf-grabber` first creates a temporary file in the directory
-of FILE, named `.FILE.` followed by ten random characters. It evaluates every
-domain and checks the guards, then writes the list to the temporary file, sets
-its mode and renames it over FILE. A reader sees the old or the new list, never
+With `--output`, `spf-grabber` evaluates every domain and checks the guards,
+then writes the list to a temporary file in the directory of FILE, named
+`.FILE.` followed by ten random characters, sets its mode and renames it over
+FILE. Before the first DNS query, it creates such a file once and removes it
+again, to check that it can. A reader sees the old or the new list, never
 a partial one. When the list equals the content of FILE, the file stays
 untouched and keeps its modification time; only `--mode` is applied to it. A
 new list keeps the mode of the existing FILE unless `--mode` is given, and its

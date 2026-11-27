@@ -1185,8 +1185,8 @@ build_list() {
 # in the same directory gets the content and the mode and is renamed over the
 # file. An unchanged list leaves the file untouched.
 # Globals:
-#   result, opt_output, opt_mode - Read.
-#   tmp_file - Read, the temporary file that check_output created; emptied
+#   result, opt_output, opt_mode, out_dir, out_base - Read.
+#   tmp_file - Set to the temporary file while the list is written; emptied
 #     once it is renamed.
 # Arguments:
 #   None
@@ -1211,6 +1211,8 @@ write_list() {
     info "${opt_output}: unchanged, ${#result[@]} entries"
     return 0
   fi
+  tmp_file="$(mktemp -- "${out_dir}/.${out_base}.XXXXXXXXXX")" || tmp_file=''
+  [ -n "${tmp_file}" ] || fail "cannot create a temporary file in '${out_dir}'" || return
   # cp -p gives the temporary file the mode, the ACLs and, where allowed, the
   # owner and group of the existing file. u+w lets the new content in, also
   # into a read-only file, and is taken back afterwards.
@@ -1240,11 +1242,12 @@ write_list() {
 }
 
 ###
-# Check the output file and its directory and create the temporary file there,
-# before any DNS query.
+# Check the output file and its directory, and that a temporary file can be
+# created there, before any DNS query.
 # Globals:
 #   opt_output, opt_mode - Read.
-#   out_dir, out_base, tmp_file - Set.
+#   out_dir, out_base - Set.
+#   tmp_file - Set while the trial file exists, then emptied.
 # Arguments:
 #   None
 # Outputs:
@@ -1260,9 +1263,12 @@ check_output() {
   if [ -z "${opt_mode}" ] && [ -e "${opt_output}" ] && [ ! -r "${opt_output}" ]; then
     die 1 "cannot read the output '${opt_output}' to keep its mode; make it readable or give --mode"
   fi
-  # Created now, so that a name too long for it fails before the DNS queries
+  # Created and removed now, so that a name too long for it fails before the DNS
+  # queries; write_list creates it again, so a SIGKILL during them leaves none.
   tmp_file="$(mktemp -- "${out_dir}/.${out_base}.XXXXXXXXXX")" || tmp_file=''
   [ -n "${tmp_file}" ] || die 1 "cannot create a temporary file in '${out_dir}'"
+  rm -f -- "${tmp_file}" || die 1 "cannot remove the temporary file '${tmp_file}'"
+  tmp_file=''
 }
 
 ###
