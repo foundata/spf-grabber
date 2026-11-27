@@ -294,13 +294,13 @@ before any DNS query.
 | Status | Meaning |
 | ------ | ------- |
 | 0      | Success. The list was printed or written, or FILE already held it. |
-| 1      | A domain's policy failed permanently, or the result violates a guard such as `--min-entries`. Nothing was written. Problems with the output directory or a missing `dig` also end with 1. |
+| 1      | A domain's policy failed permanently, or the result violates a guard such as `--min-entries`. Nothing was written. Problems with the output directory, a missing `dig` or `mktemp`, and an unusable `TMPDIR` also end with 1. |
 | 2      | Usage error. Nothing was queried or written. |
 | 3      | `--keep-going` skipped at least one domain. The list of the other domains was written. |
 | 4      | A DNS query failed temporarily: timeout, no reply, `SERVFAIL`, `REFUSED`, another response code, or an answer from a server that does not offer recursion. Nothing was written, also with `--keep-going`, so that an outage never shrinks a published list. |
 
-`SIGHUP`, `SIGINT` and `SIGTERM` end a run with 129, 130 and 143; nothing is
-written.
+`SIGHUP`, `SIGINT` and `SIGTERM` end a run at once, also during a DNS query,
+with 129, 130 and 143; nothing is written.
 
 
 ## Examples<a id="examples"></a>

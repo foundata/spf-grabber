@@ -254,13 +254,21 @@ end
 begin '--output: a failed write of the temporary file keeps the old file'
 simple_zone
 printf '%s\n' 'old' >"${OUT_DIR}/list.txt"
-cat >"${WORK}/bin/mktemp" <<'EOF2'
+real_mktemp="$(command -v mktemp)"
+cat >"${WORK}/bin/mktemp" <<EOF
 #!/usr/bin/env bash
-# The temporary "file" is a link to /dev/full: every write fails.
-f="${2%XXXXXXXXXX}full"
-ln -s /dev/full "${f}" && printf '%s\n' "${f}"
-EOF2
-"${REAL_CHMOD}" 0755 "${WORK}/bin/mktemp"
+# Stand-in for mktemp: the temporary file of the output is a link to /dev/full,
+# where every write fails; every other call runs the real mktemp.
+set -u
+case "\${2:-}" in
+  *'/.list.txt.'*)
+    f="\${2%XXXXXXXXXX}full"
+    ln -s -- /dev/full "\${f}" && printf '%s\\n' "\${f}"
+    ;;
+  *) exec "${real_mktemp}" "\$@" ;;
+esac
+EOF
+"${REAL_CHMOD}" 0755 -- "${WORK}/bin/mktemp"
 PATH="${WORK}/bin:${PATH}" run -o "${OUT_DIR}/list.txt" example.com
 expect_rc 1
 expect_err "cannot write '${OUT_DIR}/.list.txt.full'"

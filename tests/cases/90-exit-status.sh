@@ -121,6 +121,44 @@ expect_err 'spf-grabber: error: cannot write to standard output'
 expect_no_err 'printf'
 end
 
+begin 'a signal during a DNS query ends the run at once and stops dig'
+simple_zone
+cat >"${WORK}/bin/slow-dig" <<EOF
+#!/usr/bin/env bash
+# Stand-in for dig: answers like tests/fake-dig, but only after 3 seconds.
+set -u
+: >"${WORK}/dig-started"
+sleep 3
+: >"${WORK}/dig-finished"
+exec "${SPF_GRABBER_DIG}" "\$@"
+EOF
+"${REAL_CHMOD}" 0755 -- "${WORK}/bin/slow-dig"
+rm -f -- "${WORK}/dig-started" "${WORK}/dig-finished"
+SPF_GRABBER_DIG="${WORK}/bin/slow-dig" "${TOOL}" example.com >"${WORK}/stdout" 2>"${WORK}/stderr" &
+pid="$!"
+for ((n = 0; n < 200; n++)); do
+  if [ -e "${WORK}/dig-started" ]; then break; fi
+  sleep 0.05
+done
+start="${SECONDS}"
+kill -TERM "${pid}"
+wait "${pid}"
+# shellcheck disable=SC2034 # read by expect_rc in tests/run.sh
+rc="$?"
+expect_rc 143
+if [ "$((SECONDS - start))" -ge 2 ]; then problem 'the run waited for dig'; fi
+sleep 4
+if [ -e "${WORK}/dig-finished" ]; then problem 'dig kept running'; fi
+end
+
+begin 'an unusable TMPDIR is exit status 1 before any DNS query'
+simple_zone
+TMPDIR='/nonexistent' run example.com
+expect_rc 1
+expect_err "cannot create a temporary file in '/nonexistent'"
+expect_query_count 0
+end
+
 begin 'every query name carries a trailing dot'
 zone <<'EOF'
 example.com TXT "v=spf1 a mx:example.net include:_spf.example.net -all"

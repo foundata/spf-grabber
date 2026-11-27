@@ -275,7 +275,7 @@ opt_keep_going='0' opt_strict='0' opt_resolver='' opt_timeout='5' opt_tries='3'
 opt_quiet='0' opt_verbose='0'
 
 # Run state
-dig_bin='' tmp_file='' out_dir='' out_base=''
+dig_bin='' dig_out='' dig_pid='' tmp_file='' out_dir='' out_base=''
 domains=() domain_args=() domain_files=() result=() ng4=() ng6=()
 declare -A domain_seen=() all_nets=() dns_cache=() dns_void=()
 
@@ -595,7 +595,8 @@ net_covers() {
 ###
 # Query DNS, once per name and type for the whole run.
 # Globals:
-#   dig_bin, opt_resolver, opt_timeout, opt_tries - Read.
+#   dig_bin, dig_out, opt_resolver, opt_timeout, opt_tries - Read.
+#   dig_pid - Set to the running dig, so that a signal can stop it.
 #   dns_cache, dns_void - Answers of this run, read and extended.
 #   dns_rr - Set to the data of the answer records of the queried type.
 #   dns_isvoid - Set to 1 for NXDOMAIN or no record of the type, else 0.
@@ -618,8 +619,13 @@ dns_query() {
   fi
   cmd=("${dig_bin}" -r +noall +comments +answer "+time=${opt_timeout}" "+tries=${opt_tries}")
   if [ -n "${opt_resolver}" ]; then cmd+=("@${opt_resolver}"); fi
-  out="$("${cmd[@]}" -t "${3}" -q "${2}." 2>/dev/null)"
+  # wait, unlike a command substitution, lets a signal trap run at once
+  "${cmd[@]}" -t "${3}" -q "${2}." >|"${dig_out}" 2>/dev/null &
+  dig_pid="$!"
+  wait "${dig_pid}"
   rc="$?"
+  dig_pid=''
+  out="$(<"${dig_out}")"
   # Comment lines carry the response code; the answer section can also hold
   # records of other types such as CNAME.
   while IFS= read -r line; do
@@ -1373,8 +1379,8 @@ parse_args() {
 # Globals:
 #   SPF_GRABBER_DIG, NON_GLOBAL4, NON_GLOBAL6, domain_args, domain_files,
 #   domains, result, opt_* - Read.
-#   dig_bin, ng4, ng6 - Set.
-#   tmp_file - Removed on every exit path.
+#   dig_bin, dig_out, ng4, ng6 - Set.
+#   tmp_file, dig_out, dig_pid - Removed or stopped on every exit path.
 # Arguments:
 #   $@ - Command-line arguments.
 # Outputs:
@@ -1385,6 +1391,10 @@ main() {
   local domain='' file='' path='' what='' range='' skipped='0'
   # shellcheck disable=SC2016 # expanded when the stack runs
   trap_stack push 'if [ -n "${tmp_file}" ]; then rm -f -- "${tmp_file}"; fi'
+  # shellcheck disable=SC2016 # expanded when the stack runs
+  trap_stack push 'if [ -n "${dig_out}" ]; then rm -f -- "${dig_out}"; fi'
+  # shellcheck disable=SC2016 # expanded when the stack runs
+  trap_stack push 'if [ -n "${dig_pid}" ]; then kill -- "${dig_pid}" 2>/dev/null; fi'
   parse_args "$@"
   for domain in "${domain_args[@]}"; do add_domain "${domain}"; done
   for file in "${domain_files[@]}"; do
@@ -1397,10 +1407,10 @@ main() {
   dig_bin="${SPF_GRABBER_DIG:-dig}"
   check_cmd "${dig_bin}" \
     || die 1 "cannot run '${dig_bin}': install dig (bind9-dnsutils or bind-utils) or set SPF_GRABBER_DIG"
-  if [ -n "${opt_output}" ]; then
-    require_cmd 'mktemp'
-    check_output
-  fi
+  require_cmd 'mktemp'
+  if [ -n "${opt_output}" ]; then check_output; fi
+  dig_out="$(mktemp)" || dig_out=''
+  [ -n "${dig_out}" ] || die 1 "cannot create a temporary file in '${TMPDIR:-/tmp}'"
   for range in "${NON_GLOBAL4[@]}"; do
     ipv4_parse "${range%/*}"
     ng4+=("${ret} ${range#*/}")
