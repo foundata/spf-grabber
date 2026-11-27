@@ -10,7 +10,9 @@
 # shellcheck disable=SC2154 # the variables named above are set by tests/run.sh
 
 begin 'sort: numeric by address, then by prefix length, IPv4 before IPv6'
-record 'v=spf1 ip6:2c0f:f000::1 ip4:100.0.0.1 ip6:2a0f:5000::/48 ip4:9.9.9.9 ip4:80.1.2.0/24 ip6:2001:67c::/32 ip4:80.1.2.0/23 ip6:2a0f:5000::/32 ip6:2001:67c:0:1::/64 -all'
+policy='v=spf1 ip6:2c0f:f000::1 ip4:100.0.0.1 ip6:2a0f:5000::/48 ip4:9.9.9.9 ip4:80.1.2.0/24 ip6:2001:67c::/32'
+policy+=' ip4:80.1.2.0/23 ip6:2a0f:5000::/32 ip6:2001:67c:0:1::/64 -all'
+record "${policy}"
 run example.com
 expect_rc 0
 expect_out '9.9.9.9' '80.1.2.0/23' '80.1.2.0/24' '100.0.0.1' '2001:67c::/32' '2001:67c:0:1::/64' \
@@ -29,17 +31,22 @@ expect_out '45.67.89.0/24' '81.2.69.144' '2a0f:1234::/32'
 end
 
 begin 'collapse: covered networks of the same family are dropped'
-record 'v=spf1 ip4:45.67.0.0/16 ip4:45.67.89.0/24 ip4:45.67.89.4 ip4:45.68.0.0/16 ip6:2a0f:1234::/32 ip6:2a0f:1234:5678::/48 ip6:2a0f:1235::1 -all'
+policy='v=spf1 ip4:45.67.0.0/16 ip4:45.67.89.0/24 ip4:45.67.89.4 ip4:45.68.0.0/16 ip6:2a0f:1234::/32'
+policy+=' ip6:2a0f:1234:5678::/48 ip6:2a0f:1235::1 -all'
+record "${policy}"
 run --collapse -v example.com
 expect_rc 0
 expect_out '45.67.0.0/16' '45.68.0.0/16' '2a0f:1234::/32' '2a0f:1235::1'
 expect_err 'collapse: 45.67.89.0/24 is covered by 45.67.0.0/16'
 run example.com
-expect_out '45.67.0.0/16' '45.67.89.0/24' '45.67.89.4' '45.68.0.0/16' '2a0f:1234::/32' '2a0f:1234:5678::/48' '2a0f:1235::1'
+expect_out '45.67.0.0/16' '45.67.89.0/24' '45.67.89.4' '45.68.0.0/16' \
+  '2a0f:1234::/32' '2a0f:1234:5678::/48' '2a0f:1235::1'
 end
 
 begin 'collapse: prefix lengths that are not a multiple of 4'
-record 'v=spf1 ip4:45.64.0.0/10 ip4:45.127.255.255 ip4:45.128.0.1 ip6:2a0f:1230::/29 ip6:2a0f:1237:ffff::1 ip6:2a0f:1238::1 -all'
+policy='v=spf1 ip4:45.64.0.0/10 ip4:45.127.255.255 ip4:45.128.0.1 ip6:2a0f:1230::/29'
+policy+=' ip6:2a0f:1237:ffff::1 ip6:2a0f:1238::1 -all'
+record "${policy}"
 run --collapse example.com
 expect_rc 0
 expect_out '45.64.0.0/10' '45.128.0.1' '2a0f:1230::/29' '2a0f:1238::1'

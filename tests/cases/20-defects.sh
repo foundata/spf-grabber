@@ -124,7 +124,9 @@ expect_err "'?ip4:45.67.89.3' precedes '+ip4:45.67.89.4'"
 end
 
 begin 'defect 4: mechanisms that do not pass make no DNS query'
-record 'v=spf1 -a:host.example.net ~mx:mail.example.net ?include:_spf.example.org -exists:x.example.org -ptr ip4:45.67.89.4 -all'
+policy='v=spf1 -a:host.example.net ~mx:mail.example.net ?include:_spf.example.org -exists:x.example.org'
+policy+=' -ptr ip4:45.67.89.4 -all'
+record "${policy}"
 run example.com
 expect_rc 0
 expect_out '45.67.89.4'
@@ -162,7 +164,7 @@ while IFS='|' read -r label line message; do
   expect_files 'list.txt'
   end
 done <<'EOF'
-a timeout of the TXT query|example.com TXT !TIMEOUT|DNS query for example.com TXT failed temporarily (no reply, dig exit status 9)
+a timeout of the TXT query|example.com TXT !TIMEOUT|example.com TXT failed temporarily (no reply, dig exit status 9)
 SERVFAIL|example.com TXT !SERVFAIL|DNS query for example.com TXT failed temporarily (SERVFAIL)
 REFUSED|example.com TXT !REFUSED|(REFUSED)
 another response code|example.com TXT !FORMERR|(FORMERR)
@@ -199,9 +201,11 @@ example.com TXT "v=spf1 ip4:45.67.89.4 -all"
 EOF
 cat >"${WORK}/bin/dig" <<'EOF'
 #!/usr/bin/env bash
+# Stand-in for dig: fails with exit status 10 and prints nothing.
+set -u
 exit 10
 EOF
-"${REAL_CHMOD}" 0755 "${WORK}/bin/dig"
+"${REAL_CHMOD}" 0755 -- "${WORK}/bin/dig"
 SPF_GRABBER_DIG="${WORK}/bin/dig" run example.com
 expect_rc 4
 expect_err '(no reply, dig exit status 10)'
@@ -263,7 +267,9 @@ expect_err 'host bits cleared, 134.119.228.0/19 is 134.119.224.0/19' \
 end
 
 begin 'defect 7: several spellings of a network are one entry'
-record 'v=spf1 ip4:45.67.89.0/24 ip4:45.67.89.77/24 ip6:2a0f:1234::/32 ip6:2A0F:1234:0:0::/32 ip6:2a0f:1234::1/32 ip6:2a0f:1234:0000::5 ip6:2a0f:1234::5/128 -all'
+policy='v=spf1 ip4:45.67.89.0/24 ip4:45.67.89.77/24 ip6:2a0f:1234::/32 ip6:2A0F:1234:0:0::/32'
+policy+=' ip6:2a0f:1234::1/32 ip6:2a0f:1234:0000::5 ip6:2a0f:1234::5/128 -all'
+record "${policy}"
 run example.com
 expect_rc 0
 expect_out '45.67.89.0/24' '2a0f:1234::/32' '2a0f:1234::5'

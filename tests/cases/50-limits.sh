@@ -9,6 +9,12 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2154 # the variables named above are set by tests/run.sh
 
+###
+# Publish a record of example.com with N a mechanisms, one DNS lookup each.
+# Globals:
+#   FAKE_DIG_ZONE - Extended.
+# Arguments:
+#   $1 - N.
 lookup_zone() {
   local n='' terms=''
   for ((n = 1; n <= ${1}; n++)); do
@@ -44,7 +50,9 @@ expect_err 'more than 10 DNS lookups (RFC 7208 section 4.6.4), a permanent failu
 end
 
 begin 'limits: lookups skipped for a macro or a qualifier still count'
-record 'v=spf1 a:%{l}.x mx:%{l}.x include:%{l}.x exists:%{i}.x ptr -a ~mx ?include:x.example.net -exists:x -ptr:x a:%{s} ip4:45.67.89.4 ~all'
+policy='v=spf1 a:%{l}.x mx:%{l}.x include:%{l}.x exists:%{i}.x ptr -a ~mx ?include:x.example.net'
+policy+=' -exists:x -ptr:x a:%{s} ip4:45.67.89.4 ~all'
+record "${policy}"
 run example.com
 expect_rc 0
 expect_out '45.67.89.4'
@@ -97,6 +105,12 @@ expect_queries 1 '_spf.example.net. TXT'
 expect_err_count 1 'SPF record: v=spf1 a:h1.example.net'
 end
 
+###
+# Publish a chain of N includes below example.com, ending in one network.
+# Globals:
+#   FAKE_DIG_ZONE - Extended.
+# Arguments:
+#   $1 - N.
 chain_zone() {
   local n=''
   record 'v=spf1 include:d1.example.net -all'

@@ -43,6 +43,8 @@ readonly ZONE="${FAKE_DIG_ZONE:?FAKE_DIG_ZONE is not set}"
 # Report a usage error like dig does and exit with status 1.
 # Arguments:
 #   $@ - Message.
+# Outputs:
+#   The message to STDERR.
 usage() {
   printf 'fake-dig: %s\n' "$*" >&2
   exit 1
@@ -59,20 +61,26 @@ usage() {
 #   $2 - Type.
 lookup() {
   local name='' type='' data=''
-  found=() exists=0
+  found=() exists='0'
   while read -r name type data; do
     case "${name}" in '' | '#'*) continue ;; *) ;; esac
     name="${name%.}"
     if [ "${name,,}" != "${1}" ]; then continue; fi
-    exists=1
+    exists='1'
     if [ "${type^^}" = "${2}" ] || [ "${type}" = '*' ]; then found+=("${data}"); fi
   done <"${ZONE}"
 }
 
 ###
 # Main entry point.
+# Globals:
+#   FIXTURES, ZONE, FAKE_DIG_LOG, FAKE_DIG_ARGS - Read.
+#   found, exists - Set through lookup.
 # Arguments:
 #   $@ - dig arguments.
+# Outputs:
+#   The answer in dig's output format to STDOUT, usage errors to STDERR;
+#   appends to FAKE_DIG_LOG and FAKE_DIG_ARGS if they are set.
 main() {
   local want='' time='' tries='' server='' qtype='' qname='' name='' status='NOERROR' hop=''
   local -a answer=()

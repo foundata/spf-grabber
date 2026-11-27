@@ -65,7 +65,8 @@ record 'v=spf1 ip4:45.67.89.4 ip4:10.0.0.1 ptr -all'
 run example.com
 expect_rc 0
 expect_out '45.67.89.4'
-expect_err 'spf-grabber: warning: example.com: ip4:10.0.0.1: dropped 10.0.0.1/32' "spf-grabber: warning: example.com: 'ptr' cannot"
+expect_err 'spf-grabber: warning: example.com: ip4:10.0.0.1: dropped 10.0.0.1/32' \
+  "spf-grabber: warning: example.com: 'ptr' cannot"
 end
 
 begin '--quiet suppresses warnings, not errors'

@@ -113,7 +113,9 @@ slurp "${FAKE_DIG_ARGS}"
 if [ "${ret}" != $'time=7 tries=2 server=192.0.2.53\n' ]; then problem "dig arguments: ${ret}"; fi
 run example.com
 slurp "${FAKE_DIG_ARGS}"
-if [ "${ret}" != $'time=7 tries=2 server=192.0.2.53\ntime=5 tries=3 server=\n' ]; then problem "dig arguments: ${ret}"; fi
+if [ "${ret}" != $'time=7 tries=2 server=192.0.2.53\ntime=5 tries=3 server=\n' ]; then
+  problem "dig arguments: ${ret}"
+fi
 end
 
 begin 'DNS: every answer is cached for the run'
@@ -192,13 +194,13 @@ expect_queries 1 "bbbb.${long}. A"
 end
 
 begin 'macros: %{d} with transformers and %{D} depend only on the current domain'
-zone <<'EOF2'
+zone <<'EOF'
 mail.example.com TXT "v=spf1 include:_spf.%{d2} a:%{D} a:%{d2r}.example.net a:x.%{dr} -all"
 _spf.example.com TXT "v=spf1 ip4:45.67.89.0/24 -all"
 mail.example.com A 81.2.69.144
 example.mail.example.net A 81.2.69.145
 x.com.example.mail A 81.2.69.146
-EOF2
+EOF
 run mail.example.com
 expect_rc 0
 expect_out '45.67.89.0/24' '81.2.69.144' '81.2.69.145' '81.2.69.146'

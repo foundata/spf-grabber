@@ -20,7 +20,13 @@ exec </dev/null
 case "${BASH_SOURCE[0]}" in */*) TESTS_DIR="${BASH_SOURCE[0]%/*}" ;; *) TESTS_DIR='.' ;; esac
 TESTS_DIR="$(cd -- "${TESTS_DIR}" && pwd -P)" || exit 1
 readonly TESTS_DIR
-WORK="$(mktemp -d "${TMPDIR:-/var/tmp}/spf-grabber-tests.XXXXXXXXXX")" || exit 1
+for cmd in 'mktemp' 'stat'; do
+  if ! command -v "${cmd}" >/dev/null 2>&1; then
+    printf 'run.sh: error: required command not found: %s\n' "${cmd}" >&2
+    exit 1
+  fi
+done
+WORK="$(mktemp -d -- "${TMPDIR:-/var/tmp}/spf-grabber-tests.XXXXXXXXXX")" || exit 1
 readonly WORK
 ###
 # Remove the work directory.
@@ -56,7 +62,7 @@ readonly REAL_CHMOD="${real_chmod}"
 export SPF_GRABBER_DIG="${TESTS_DIR}/fake-dig"
 export FAKE_DIG_ZONE="${WORK}/zone" FAKE_DIG_LOG="${WORK}/queries" FAKE_DIG_ARGS="${WORK}/args"
 
-count=0 failed=0 name='' problems='' rc=0 out='' err='' ret=''
+count='0' failed='0' name='' problems='' rc='0' out='' err='' ret=''
 
 ###
 # Start a test: reset the zone fixture, the query logs and the output
@@ -64,7 +70,7 @@ count=0 failed=0 name='' problems='' rc=0 out='' err='' ret=''
 # Arguments:
 #   $1 - Test name.
 begin() {
-  name="${1}" problems='' rc=0 out='' err=''
+  name="${1}" problems='' rc='0' out='' err=''
   : >"${FAKE_DIG_ZONE}"
   : >"${FAKE_DIG_LOG}"
   : >"${FAKE_DIG_ARGS}"
@@ -74,15 +80,17 @@ begin() {
 
 ###
 # Report the result of the current test.
+# Arguments:
+#   None
 # Outputs:
 #   One result line, for a failure followed by details and standard error.
 end() {
-  count=$((count + 1))
+  count="$((count + 1))"
   if [ -z "${problems}" ]; then
     printf 'ok %d - %s\n' "${count}" "${name}"
     return 0
   fi
-  failed=$((failed + 1))
+  failed="$((failed + 1))"
   printf 'not ok %d - %s\n%s' "${count}" "${name}" "${problems}"
   if [ -n "${err}" ]; then printf '    stderr: %s\n' "${err//$'\n'/$'\n'    stderr: }"; fi
 }
@@ -169,10 +177,10 @@ expect_no_err() {
   done
 }
 expect_err_count() {
-  local rest="${err}" n=0
+  local rest="${err}" n='0'
   while [ "${rest}" != "${rest#*"${2}"}" ]; do
     rest="${rest#*"${2}"}"
-    n=$((n + 1))
+    n="$((n + 1))"
   done
   if [ "${n}" -ne "${1}" ]; then problem "standard error holds '${2}' ${n} times, expected ${1}"; fi
 }
@@ -183,9 +191,9 @@ expect_err_count() {
 #   expect_queries - $1: Expected number, $2: query as "NAME. TYPE".
 #   expect_query_count - $1: Expected number of all queries.
 expect_queries() {
-  local line='' n=0
+  local line='' n='0'
   while IFS= read -r line; do
-    if [ "${line}" = "${2}" ]; then n=$((n + 1)); fi
+    if [ "${line}" = "${2}" ]; then n="$((n + 1))"; fi
   done <"${FAKE_DIG_LOG}"
   if [ "${n}" -ne "${1}" ]; then problem "query '${2}' made ${n} times, expected ${1}"; fi
 }
@@ -218,6 +226,12 @@ expect_files() {
   have=("${have[@]##*/}")
   if [ "${have[*]}" != "$*" ]; then problem "files in the output directory: '${have[*]}', expected '$*'"; fi
 }
+###
+# Print the inode, modification time and mode of a file.
+# Arguments:
+#   $1 - File.
+# Outputs:
+#   The three values, separated by spaces, to STDOUT.
 state() { stat -c '%i %Y %a' -- "${1}"; }
 expect_mode() {
   local mode=''
@@ -230,7 +244,13 @@ expect_state() {
   if [ "${now}" != "${2}" ]; then problem "${1##*/}: inode, mtime and mode '${now}', expected '${2}'"; fi
 }
 
-# A single-network zone used by many tests
+###
+# Publish the record of example.com that many tests use: one IPv4 and one IPv6
+# network.
+# Globals:
+#   FAKE_DIG_ZONE - Extended.
+# Arguments:
+#   None
 simple_zone() {
   record 'v=spf1 ip4:45.67.89.0/24 ip6:2a0f:1234:5678::/48 -all'
 }

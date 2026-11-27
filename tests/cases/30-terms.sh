@@ -227,7 +227,8 @@ b.example.org TXT "v=spf1 bogus"
 EOF
 run example.com
 expect_rc 1
-expect_err "spf-grabber: error: example.com > include:a.example.net > redirect=b.example.org: syntax error in term 'bogus'"
+chain='example.com > include:a.example.net > redirect=b.example.org'
+expect_err "spf-grabber: error: ${chain}: syntax error in term 'bogus'"
 end
 
 begin 'limits: redirect counts as a DNS lookup'
