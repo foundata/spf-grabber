@@ -231,8 +231,9 @@ simple_zone
 printf '%s\n' 'old' >"${OUT_DIR}/list.txt"
 cat >"${WORK}/bin/mv" <<'EOF'
 #!/usr/bin/env bash
-# Stand-in for mv: every rename fails.
+# Stand-in for mv: every rename fails, with an error message like mv's.
 set -u
+printf "mv: cannot move '%s' to '%s': Permission denied\n" "${@: -2:1}" "${@: -1}" >&2
 exit 1
 EOF
 "${REAL_CHMOD}" 0755 -- "${WORK}/bin/mv"
@@ -246,14 +247,13 @@ end
 begin '--output: a signal while the temporary file exists removes it'
 simple_zone
 printf '%s\n' 'old' >"${OUT_DIR}/list.txt"
-real_cp="$(command -v cp)"
 cat >"${WORK}/bin/cp" <<EOF
 #!/usr/bin/env bash
 # Stand-in for cp: waits until the test releases it, then runs the real cp.
 set -u
 : >"${WORK}/cp-started"
 while [ ! -e "${WORK}/cp-release" ]; do sleep 0.05; done
-exec "${real_cp}" "\$@"
+exec "${REAL_CP}" "\$@"
 EOF
 "${REAL_CHMOD}" 0755 -- "${WORK}/bin/cp"
 rm -f -- "${WORK}/cp-started" "${WORK}/cp-release"
@@ -288,7 +288,6 @@ end
 begin '--output: a failed write of the temporary file keeps the old file'
 simple_zone
 printf '%s\n' 'old' >"${OUT_DIR}/list.txt"
-real_mktemp="$(command -v mktemp)"
 cat >"${WORK}/bin/mktemp" <<EOF
 #!/usr/bin/env bash
 # Stand-in for mktemp: the temporary file of the output is a link to /dev/full,
@@ -299,7 +298,7 @@ case "\${2:-}" in
     f="\${2%XXXXXXXXXX}full"
     ln -s -- /dev/full "\${f}" && printf '%s\\n' "\${f}"
     ;;
-  *) exec "${real_mktemp}" "\$@" ;;
+  *) exec "${REAL_MKTEMP}" "\$@" ;;
 esac
 EOF
 "${REAL_CHMOD}" 0755 -- "${WORK}/bin/mktemp"

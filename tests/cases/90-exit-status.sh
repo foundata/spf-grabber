@@ -119,6 +119,7 @@ rc="$?"
 slurp "${WORK}/stderr" && err="${ret}"
 expect_rc 1
 expect_err 'spf-grabber: error: cannot write to standard output'
+expect_err_count 1 'spf-grabber:'
 expect_no_err 'printf'
 end
 

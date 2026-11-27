@@ -57,16 +57,23 @@ ln -s -- "${TESTS_DIR%/*}/spf-grabber.sh" "${WORK}/install/spf-grabber" || exit 
 readonly TOOL="${WORK}/install/spf-grabber"
 readonly OUT_DIR="${WORK}/out"
 real_chmod="$(command -v chmod)" || exit 1
+real_cp="$(command -v cp)" || exit 1
+real_mktemp="$(command -v mktemp)" || exit 1
 # shellcheck disable=SC2034 # used by the case files
-readonly REAL_CHMOD="${real_chmod}"
+readonly REAL_CHMOD="${real_chmod}" REAL_CP="${real_cp}" REAL_MKTEMP="${real_mktemp}"
+# Temporary files of spf-grabber go below WORK, so that end() finds leftovers.
+export TMPDIR="${WORK}/tmp"
 export SPF_GRABBER_DIG="${TESTS_DIR}/fake-dig"
 export FAKE_DIG_ZONE="${WORK}/zone" FAKE_DIG_LOG="${WORK}/queries" FAKE_DIG_ARGS="${WORK}/args"
 
 count='0' failed='0' name='' problems='' rc='0' out='' err='' ret=''
 
 ###
-# Start a test: reset the zone fixture, the query logs and the output
-# directory.
+# Start a test: reset the zone fixture, the query logs, the output directory
+# and TMPDIR.
+# Globals:
+#   name, problems, rc, out, err - Set.
+#   FAKE_DIG_ZONE, FAKE_DIG_LOG, FAKE_DIG_ARGS, OUT_DIR, TMPDIR - Emptied.
 # Arguments:
 #   $1 - Test name.
 begin() {
@@ -74,17 +81,23 @@ begin() {
   : >"${FAKE_DIG_ZONE}"
   : >"${FAKE_DIG_LOG}"
   : >"${FAKE_DIG_ARGS}"
-  rm -rf -- "${OUT_DIR:?}" "${WORK:?}/bin"
-  mkdir -- "${OUT_DIR}" "${WORK}/bin"
+  rm -rf -- "${OUT_DIR:?}" "${WORK:?}/bin" "${TMPDIR:?}"
+  mkdir -- "${OUT_DIR}" "${WORK}/bin" "${TMPDIR}"
 }
 
 ###
-# Report the result of the current test.
+# Report the result of the current test, after checking that it left no
+# temporary files.
+# Globals:
+#   count, failed - Increased.
+#   name, problems, err, TMPDIR - Read.
 # Arguments:
 #   None
 # Outputs:
 #   One result line, for a failure followed by details and standard error.
 end() {
+  local -a left=("${TMPDIR}"/*)
+  if [ "${#left[@]}" -gt 0 ]; then problem "files left in TMPDIR: ${left[*]##*/}"; fi
   count="$((count + 1))"
   if [ -z "${problems}" ]; then
     printf 'ok %d - %s\n' "${count}" "${name}"
@@ -97,6 +110,8 @@ end() {
 
 ###
 # Record a problem of the current test.
+# Globals:
+#   problems - Extended.
 # Arguments:
 #   $@ - Description.
 problem() { problems+="    ${*}"$'\n'; }
@@ -104,6 +119,8 @@ problem() { problems+="    ${*}"$'\n'; }
 ###
 # Append records to the zone fixture: zone reads lines from STDIN, record adds
 # one TXT record for example.com.
+# Globals:
+#   FAKE_DIG_ZONE - Extended.
 # Arguments:
 #   $1 - (record) The record text, without quotes and backslashes.
 zone() { cat >>"${FAKE_DIG_ZONE}"; }
@@ -149,6 +166,9 @@ run_full_stderr() {
 
 ###
 # Assertions on the last run.
+# Globals:
+#   rc, out, err - Read.
+#   problems - Extended through problem.
 # Arguments:
 #   expect_rc - $1: Expected exit status.
 #   expect_out - $@: Expected lines of standard output, none for empty output.
@@ -187,6 +207,9 @@ expect_err_count() {
 
 ###
 # Assertions on the queries of the last run.
+# Globals:
+#   FAKE_DIG_LOG - Read.
+#   problems - Extended through problem.
 # Arguments:
 #   expect_queries - $1: Expected number, $2: query as "NAME. TYPE".
 #   expect_query_count - $1: Expected number of all queries.
@@ -204,7 +227,18 @@ expect_query_count() {
 }
 
 ###
+# Print the inode, modification time and mode of a file.
+# Arguments:
+#   $1 - File.
+# Outputs:
+#   The three values, separated by spaces, to STDOUT.
+state() { stat -c '%i %Y %a' -- "${1}"; }
+
+###
 # Assertions on files.
+# Globals:
+#   OUT_DIR - Read.
+#   problems - Extended through problem.
 # Arguments:
 #   expect_file - $1: File, $@: expected lines (none for an empty file).
 #   expect_files - $@: Names of all files expected in OUT_DIR.
@@ -226,13 +260,6 @@ expect_files() {
   have=("${have[@]##*/}")
   if [ "${have[*]}" != "$*" ]; then problem "files in the output directory: '${have[*]}', expected '$*'"; fi
 }
-###
-# Print the inode, modification time and mode of a file.
-# Arguments:
-#   $1 - File.
-# Outputs:
-#   The three values, separated by spaces, to STDOUT.
-state() { stat -c '%i %Y %a' -- "${1}"; }
 expect_mode() {
   local mode=''
   mode="$(stat -c %a -- "${1}")" || mode='?'
