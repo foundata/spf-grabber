@@ -18,4 +18,5 @@
 .rumdl.toml export-ignore
 
 # Contributor documentation; the archive is for using spf-grabber.
+CONTRIBUTING.md export-ignore
 DEVELOPMENT.md export-ignore

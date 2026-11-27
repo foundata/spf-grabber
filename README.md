@@ -9,6 +9,21 @@ Collect the IPv4 and IPv6 networks that the SPF records of mail domains
 authorize, as a validated list for firewall aliases and allowlists.
 
 
+<!-- rumdl-disable MD033 -->
+<!-- HTML for consistent rendering across limited platform parsers -->
+<div align="center" id="project-readme-header">
+<br>
+<br>
+
+**⭐ Found this useful? Support open-source and star this project:**
+
+[![GitHub repository](https://img.shields.io/github/stars/foundata/spf-grabber.svg)](https://github.com/foundata/spf-grabber)
+
+<br>
+</div>
+<!-- rumdl-enable MD033 -->
+
+
 ## Table of contents<a id="table-of-contents"></a>
 
 - [Overview](#overview)
@@ -444,8 +459,9 @@ printf '%s\n' example.com example.org | spf-grabber --domains-file -
 
 ## Contributing<a id="contributing"></a>
 
-See [`DEVELOPMENT.md`](./DEVELOPMENT.md) for the checks, the tests and the
-release workflow.
+See [`CONTRIBUTING.md`](./CONTRIBUTING.md) for the contribution workflow and
+[`DEVELOPMENT.md`](./DEVELOPMENT.md) for the checks, the tests and the release
+workflow.
 
 
 ## Licensing, copyright<a id="licensing-copyright"></a>
