@@ -282,19 +282,20 @@ messages name the domain given on the command line and the chain of includes and
 redirects that led to the failing record, for example
 `example.com > include:_spf.example.net`.
 
-With `--output`, `spf-grabber` evaluates every domain first and checks the
-guards. It then writes the list to a temporary file in the directory of FILE,
-named `.FILE.` followed by random characters, sets its mode and renames it over
-FILE. A reader sees the old or the new list, never a partial one. When the list
-equals the content of FILE, the file stays untouched and keeps its modification
-time; only `--mode` is applied to it. A new list keeps the mode of the existing
-FILE unless `--mode` is given, and its owner and group where the user may set
-them, also with `--mode`.
-The temporary file is removed on every exit path, including `SIGHUP`, `SIGINT`
-and `SIGTERM`, but not `SIGKILL`. A missing or unwritable directory, a FILE
-that exists and is not a regular file, such as a symbolic link, and an
-existing FILE that cannot be read while `--mode` is not given are errors
-before any DNS query.
+With `--output`, `spf-grabber` first creates a temporary file in the directory
+of FILE, named `.FILE.` followed by ten random characters. It evaluates every
+domain and checks the guards, then writes the list to the temporary file, sets
+its mode and renames it over FILE. A reader sees the old or the new list, never
+a partial one. When the list equals the content of FILE, the file stays
+untouched and keeps its modification time; only `--mode` is applied to it. A
+new list keeps the mode of the existing FILE unless `--mode` is given, and its
+owner and group where the user may set them, also with `--mode`. The temporary
+file is removed on every exit path, including `SIGHUP`, `SIGINT` and `SIGTERM`,
+but not `SIGKILL`. A missing or unwritable directory, a FILE that exists and is
+not a regular file, such as a symbolic link, an existing FILE that cannot be
+read while `--mode` is not given, and a temporary file that cannot be created,
+for example because the name of FILE is too long, are errors before any DNS
+query.
 
 
 ## Exit status<a id="exit-status"></a>
@@ -469,7 +470,9 @@ printf '%s\n' example.com example.org | spf-grabber --domains-file -
 - The void lookup limit is approximated for both address families, since a real
   SPF check queries only one.
 - `--output` needs `mv -T` (GNU coreutils or BusyBox) and refuses a symbolic
-  link as FILE.
+  link as FILE. On file systems with names of up to 255 bytes, such as ext4,
+  XFS and Btrfs, the name of FILE can have at most 243 bytes, because the name
+  of its temporary file is 12 bytes longer.
 - The parser of the `dig` output is tested with captured output of BIND 9.18.
 - Only ASCII domain names are accepted; pass internationalized names in A-label
   form.

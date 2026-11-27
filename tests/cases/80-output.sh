@@ -198,6 +198,27 @@ expect_mode "${OUT_DIR}/list.txt" 644
 expect_file "${OUT_DIR}/list.txt" '45.67.89.0/24' '2a0f:1234:5678::/48'
 end
 
+begin '--output: a name too long for the temporary file is exit status 1 before any DNS query'
+simple_zone
+name_max="$(getconf NAME_MAX "${OUT_DIR}")"
+case "${name_max}" in
+  [1-9]*)
+    # The temporary file's name, .NAME. and ten characters, is 12 bytes longer.
+    printf -v long '%*s' "$((name_max - 11))" ''
+    long="${long// /a}"
+    run -o "${OUT_DIR}/${long}" example.com
+    expect_rc 1
+    expect_err "cannot create a temporary file in '${OUT_DIR}'"
+    expect_query_count 0
+    expect_files ''
+    run -o "${OUT_DIR}/${long:1}" example.com
+    expect_rc 0
+    expect_files "${long:1}"
+    ;;
+  *) problem "getconf NAME_MAX printed '${name_max}'" ;;
+esac
+end
+
 begin '--output: an inherited noclobber does not stop the write'
 simple_zone
 printf '%s\n' 'old' >"${OUT_DIR}/list.txt"
