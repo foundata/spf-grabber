@@ -14,6 +14,11 @@ and the project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- The warning about more than two void lookups names the address family, such
+  as "for IPv6 senders", when only one family exceeds the limit.
+
 ### Fixed
 
 - With `--output`, the temporary file is created for the write and removed

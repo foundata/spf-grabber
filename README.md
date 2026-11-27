@@ -121,7 +121,8 @@ names per `mx`. `spf-grabber` counts them per domain given on the command line,
 across all includes and redirects. A term counts even when it is skipped for its
 qualifier or for a macro. A domain that is included twice is evaluated once and
 counted twice. Void lookups of `a` count separately for IPv4 and IPv6, because
-an SPF check queries only the family of the connecting address.
+an SPF check queries only the family of the connecting address. The warning
+names the family when only one of them exceeds the limit.
 
 A violation is a warning by default, because SPF checkers differ and mail from
 such senders often still arrives. With `--strict` it fails the domain.
@@ -468,8 +469,11 @@ printf '%s\n' example.com example.org | spf-grabber --domains-file -
   internal version of a listed domain (split-horizon DNS) may hold no SPF record
   for it, and the domain then fails. Use `--resolver` to query a resolver with
   the public view, or leave that domain out.
-- The void lookup limit is approximated for both address families, since a real
-  SPF check queries only one.
+- A real SPF check evaluates one connection and stops at the first mechanism
+  that matches. `spf-grabber` counts the lookups of the whole record, as for a
+  sender that no mechanism matches, so a limit warning can concern senders that
+  a real check accepts before it reaches the limit. Mechanisms that do not pass
+  are not queried, so their void lookups are not counted.
 - `--output` needs `mv -T` (GNU coreutils or BusyBox) and refuses a symbolic
   link as FILE. On file systems with names of up to 255 bytes, such as ext4,
   XFS and Btrfs, the name of FILE can have at most 243 bytes, because the name

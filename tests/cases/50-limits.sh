@@ -72,6 +72,7 @@ run example.com
 expect_rc 0
 expect_out '45.67.89.4'
 expect_err 'example.com: more than 2 void lookups (RFC 7208 section 4.6.4)'
+expect_no_err 'senders (RFC'
 run --strict example.com
 expect_rc 1
 expect_err 'more than 2 void lookups (RFC 7208 section 4.6.4), a permanent failure with --strict'
@@ -87,7 +88,31 @@ EOF
 run example.com
 expect_rc 0
 expect_out '45.67.89.1' '45.67.89.2' '45.67.89.3'
-expect_err 'more than 2 void lookups'
+expect_err 'example.com: more than 2 void lookups for IPv6 senders (RFC 7208 section 4.6.4)'
+expect_err_count 1 'void lookups'
+end
+
+begin 'limits: each address family that exceeds the void lookup limit gets its warning'
+policy='v=spf1 a:h1.example.net a:h2.example.net a:h3.example.net'
+policy+=' a:h4.example.net a:h5.example.net a:h6.example.net -all'
+record "${policy}"
+zone <<'EOF'
+h1.example.net AAAA 2a0f:1234::1
+h2.example.net AAAA 2a0f:1234::2
+h3.example.net AAAA 2a0f:1234::3
+h4.example.net A 45.67.89.4
+h5.example.net A 45.67.89.5
+h6.example.net A 45.67.89.6
+EOF
+run example.com
+expect_rc 0
+expect_err 'example.com: more than 2 void lookups for IPv4 senders (RFC 7208 section 4.6.4)'
+expect_err 'example.com: more than 2 void lookups for IPv6 senders (RFC 7208 section 4.6.4)'
+expect_err_count 2 'void lookups'
+run --strict example.com
+expect_rc 1
+expect_err 'more than 2 void lookups for IPv4 senders (RFC 7208 section 4.6.4), a permanent failure with --strict'
+expect_no_err 'IPv6 senders'
 end
 
 begin 'limits: an include reached twice is evaluated once and counted twice'

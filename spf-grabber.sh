@@ -281,7 +281,7 @@ declare -A domain_seen=() all_nets=() dns_cache=() dns_void=()
 
 # State of the domain given by the user that is being evaluated
 u_domain='' u_lookups='0' u_void4='0' u_void6='0' u_mx_names='0'
-u_warn_lookups='0' u_warn_voids='0' u_warn_broader='0'
+u_warn_lookups='0' u_warn_void4='0' u_warn_void6='0' u_warn_broader='0'
 declare -A u_nets=() u_stack=() u_done=()
 
 # Results of helper functions
@@ -851,7 +851,8 @@ spf_parse_term() {
 # check the limits of RFC 7208 section 4.6.4, which warn or with --strict
 # fail, and the hard cap, which always fails.
 # Globals:
-#   u_lookups, u_void4, u_void6, u_warn_lookups, u_warn_voids - Modified.
+#   u_lookups, u_void4, u_void6, u_warn_lookups, u_warn_void4, u_warn_void6 -
+#     Modified.
 #   HARD_LOOKUPS, RFC_LOOKUPS, RFC_VOIDS - Read.
 # Arguments:
 #   $1 - Context for messages.
@@ -859,21 +860,23 @@ spf_parse_term() {
 #   $3 - Additional void lookups, as an SPF check for IPv4 would count them.
 #   $4 - Additional void lookups, as an SPF check for IPv6 would count them.
 # Outputs:
-#   Writes a warning or an error to STDERR when a limit is exceeded.
+#   Writes a warning or an error to STDERR when a limit is exceeded; a void
+#   lookup warning names the address family when only one exceeds the limit.
 # Returns:
 #   1 on a permanent failure.
 spf_count() {
+  local over='' senders=''
   u_lookups="$((u_lookups + ${2}))" u_void4="$((u_void4 + ${3}))" u_void6="$((u_void6 + ${4}))"
   [ "${u_lookups}" -le "${HARD_LOOKUPS}" ] || fail "${1}: more than ${HARD_LOOKUPS} DNS lookups" || return
   if [ "${u_lookups}" -gt "${RFC_LOOKUPS}" ] && [ "${u_warn_lookups}" -eq 0 ]; then
     u_warn_lookups='1'
     spf_limit "${1}" "more than ${RFC_LOOKUPS} DNS lookups" || return 1
   fi
-  if [ "$((u_void4 > RFC_VOIDS || u_void6 > RFC_VOIDS))" -eq 1 ] && [ "${u_warn_voids}" -eq 0 ]; then
-    u_warn_voids='1'
-    spf_limit "${1}" "more than ${RFC_VOIDS} void lookups" || return 1
-  fi
-  return 0
+  if [ "${u_void4}" -gt "${RFC_VOIDS}" ] && [ "${u_warn_void4}" -eq 0 ]; then u_warn_void4='1' over+='4'; fi
+  if [ "${u_void6}" -gt "${RFC_VOIDS}" ] && [ "${u_warn_void6}" -eq 0 ]; then u_warn_void6='1' over+='6'; fi
+  [ -n "${over}" ] || return 0
+  if [ "${#over}" -eq 1 ]; then senders=" for IPv${over} senders"; fi
+  spf_limit "${1}" "more than ${RFC_VOIDS} void lookups${senders}"
 }
 
 ###
@@ -1124,7 +1127,7 @@ spf_eval() {
 eval_user_domain() {
   local key=''
   u_domain="${1}" u_lookups='0' u_void4='0' u_void6='0' u_mx_names='0'
-  u_warn_lookups='0' u_warn_voids='0' u_warn_broader='0'
+  u_warn_lookups='0' u_warn_void4='0' u_warn_void6='0' u_warn_broader='0'
   u_nets=() u_stack=() u_done=()
   u_stack["${1}"]='1'
   spf_eval "${1}" 0 '' || return 1
