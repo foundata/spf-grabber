@@ -258,7 +258,7 @@ export LC_ALL='C'
 MSG_TIMESTAMP='0' MSG_SCRIPTNAME='1'
 shopt -s extglob
 
-readonly VERSION='1.0.0'
+readonly VERSION='2.0.0'
 readonly PROG='spf-grabber'
 readonly RFC_LOOKUPS='10' RFC_VOIDS='2' RFC_MX_NAMES='10' HARD_LOOKUPS='100' HARD_MX_NAMES='100' MAX_DEPTH='20'
 readonly -a NON_GLOBAL4=('0.0.0.0/8' '10.0.0.0/8' '100.64.0.0/10' '127.0.0.0/8'

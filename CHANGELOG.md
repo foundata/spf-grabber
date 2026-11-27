@@ -14,6 +14,11 @@ and the project adheres to
 
 ## [Unreleased]
 
+- Nothing worth mentioning right now.
+
+
+## [2.0.0] - 2026-11-27
+
 ### Added
 
 - `--domains-file` reads domains from a file or standard input.
@@ -79,5 +84,6 @@ and the project adheres to
 - All functionality and files.
 
 
-[unreleased]: https://github.com/foundata/spf-grabber/compare/v1.0.0...HEAD
+[unreleased]: https://github.com/foundata/spf-grabber/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/foundata/spf-grabber/releases/tag/v2.0.0
 [1.0.0]: https://github.com/foundata/spf-grabber/releases/tag/v1.0.0
