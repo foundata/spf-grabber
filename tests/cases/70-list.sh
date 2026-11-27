@@ -70,6 +70,38 @@ run --ipv6-only example.com
 expect_out '2a0f:1234:5678::/48'
 end
 
+begin '-4 evaluates the policies for IPv4 senders only'
+zone <<'EOF'
+example.com TXT "v=spf1 a:h1.example.net a:h2.example.net a:h3.example.net ip6:2a0f::/12 -all"
+h1.example.net A 45.67.89.1
+h2.example.net A 45.67.89.2
+h3.example.net A 45.67.89.3
+EOF
+run -4 --strict example.com
+expect_rc 0
+expect_out '45.67.89.1' '45.67.89.2' '45.67.89.3'
+expect_queries 0 'h1.example.net. AAAA'
+expect_no_err 'void lookups' 'shorter than'
+run --strict example.com
+expect_rc 1
+expect_err 'more than 2 void lookups for IPv6 senders'
+end
+
+begin '-6 evaluates the policies for IPv6 senders only'
+zone <<'EOF'
+example.com TXT "v=spf1 mx ip4:10.0.0.0/4 include:%{v}._spf.example.net -all"
+example.com MX 10 mx.example.com.
+mx.example.com AAAA 2a0f:1234::25
+ip6._spf.example.net TXT "v=spf1 ip6:2a0f:4321::/32 -all"
+EOF
+run -6 example.com
+expect_rc 0
+expect_out '2a0f:1234::25' '2a0f:4321::/32'
+expect_queries 0 'mx.example.com. A'
+expect_queries 0 'in-addr._spf.example.net. TXT'
+expect_no_err 'shorter than'
+end
+
 begin '--cidr prints a prefix length for single addresses'
 record 'v=spf1 ip4:45.67.89.4 ip4:45.67.88.0/24 ip6:2a0f:1234::25 -all'
 run --cidr example.com

@@ -348,8 +348,10 @@ deduplicated and sorted, IPv4 before IPv6.
       --mode MODE           Octal permission bits for the output file, also an
                             existing one (default: 0644 for a new file, the
                             current mode for an existing one). Needs --output.
-  -4, --ipv4-only           Print IPv4 networks only.
-  -6, --ipv6-only           Print IPv6 networks only.
+  -4, --ipv4-only           Evaluate the policies for IPv4 senders only and
+                            print IPv4 networks.
+  -6, --ipv6-only           Evaluate the policies for IPv6 senders only and
+                            print IPv6 networks.
       --cidr                Always print a prefix length, also for single
                             addresses (/32, /128). Default: single addresses
                             are printed bare.
@@ -1327,9 +1329,11 @@ spf_eval() {
 }
 
 ###
-# Evaluate one domain given by the user and merge its networks into the list.
+# Evaluate one domain given by the user, for the address family of -4 or -6 or
+# for both, and merge its networks into the list.
 # Globals:
 #   u_* - Reset and used.
+#   opt_family - Read.
 #   all_nets - Extended.
 # Arguments:
 #   $1 - Domain.
@@ -1339,13 +1343,13 @@ spf_eval() {
 #   1 on a permanent failure of the policy.
 eval_user_domain() {
   local key=''
-  u_domain="${1}" u_fam='46' u_lookups='0' u_lookups4='0' u_lookups6='0' u_void4='0' u_void6='0' u_mx_names='0'
+  u_domain="${1}" u_fam="${opt_family:-46}" u_lookups='0' u_lookups4='0' u_lookups6='0' u_void4='0' u_void6='0' u_mx_names='0'
   u_warn_lookups4='0' u_warn_lookups6='0' u_warn_void4='0' u_warn_void6='0' u_warn_broader='0'
   u_nets=() u_stack=() u_done=()
   u_stack["${1}"]='1'
   spf_eval "${1}" 0 '' || return 1
   for key in "${!u_nets[@]}"; do all_nets["${key}"]="${u_nets[${key}]}"; done
-  u_fam='46'
+  u_fam="${opt_family:-46}"
   lookups_text "${u_lookups4}" "${u_lookups6}"
   info "${1}: ${#u_nets[@]} network(s), ${ret}"
 }

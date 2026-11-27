@@ -235,8 +235,10 @@ and `--name=VALUE`, and `--` ends the options.
       --mode MODE           Octal permission bits for the output file, also an
                             existing one (default: 0644 for a new file, the
                             current mode for an existing one). Needs --output.
-  -4, --ipv4-only           Print IPv4 networks only.
-  -6, --ipv6-only           Print IPv6 networks only.
+  -4, --ipv4-only           Evaluate the policies for IPv4 senders only and
+                            print IPv4 networks.
+  -6, --ipv6-only           Evaluate the policies for IPv6 senders only and
+                            print IPv6 networks.
       --cidr                Always print a prefix length, also for single
                             addresses (/32, /128). Default: single addresses
                             are printed bare.
@@ -269,14 +271,15 @@ and `--name=VALUE`, and `--` ends the options.
   -V, --version             Show the version and exit.
 ```
 
-`-4` and `-6` filter the output only. Both families are evaluated in either
-case, so a temporary DNS failure or a too short IPv6 network fails a run with
-`-4` as well. A network shorter than `--min-prefix4` or `--min-prefix6` fails
-the domain given on the command line whose policy reached it. `--max-total4`
-and `--max-total6` limit the address space of the whole list, by default to a
-`/6` and a `/14`, or to four networks of the minimum prefix length when
-`--min-prefix4` or `--min-prefix6` is lowered; networks that another listed
-network covers count once. `--resolver` takes an IP address or a host name.
+`-4` and `-6` evaluate the policies for that family only, as an SPF check for
+a sender of that family does: the address lookups, the networks and the limits
+of the other family are left out. A network shorter than `--min-prefix4` or
+`--min-prefix6` fails the domain given on the command line whose policy reached
+it. `--max-total4` and `--max-total6` limit the address space of the whole list,
+by default to a `/6` and a `/14`, or to four networks of the minimum prefix
+length when `--min-prefix4` or `--min-prefix6` is lowered; networks that another
+listed network covers count once. `--resolver` takes an IP address or a host
+name.
 `SPF_GRABBER_DIG` sets the `dig` executable, by default `dig` from `PATH`.
 
 
