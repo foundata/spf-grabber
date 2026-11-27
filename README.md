@@ -97,7 +97,7 @@ that the list may be broader than the policy.
 | `-all`, `~all`, `?all`                     | Ends the record. Later terms and `redirect` are not read. |
 | `all`, `+all`                              | Fails the domain: the policy authorizes every address. |
 | `exists:NAME`                              | Looks up the A record of NAME, also for IPv6 senders. Without one, it matches no sender and adds nothing. With one, it matches every sender: without a qualifier or with `+`, it fails the domain as `+all` does; with `-`, `~` or `?`, it ends the record as `-all` does. |
-| `ptr[:NAME]`                               | Warns and adds nothing. |
+| `ptr[:NAME]`                               | Warns and adds nothing; with `--strict`, fails the domain. |
 | `exp=...` and other `name=value` modifiers | Ignored.              |
 | Anything else                              | Fails the domain with a syntax error that quotes the term. |
 
@@ -110,11 +110,13 @@ one of its include targets. `%{v}` is `in-addr` for IPv4 senders and `ip6` for
 IPv6 senders: a term with it is evaluated once for each family, and what it
 yields applies to that family only. A name that holds a macro that depends on
 a concrete sender, such as `%{i}`, `%{s}` or `%{l}`, makes `spf-grabber` warn
-and add nothing for that term. Invalid macro syntax, the macros `%{c}`, `%{r}`
-and `%{t}`, which only explanations may use, a name that does not expand to a
-valid host name, an invalid address or prefix length, and an empty name after a
-colon are syntax errors. Every term of a record is checked before the first one
-is evaluated, so a syntax error after `-all` also fails the domain.
+and add nothing for that term, or with `--strict` fail the domain; a mechanism
+with such a name that does not pass is skipped. Invalid macro syntax, the
+macros `%{c}`, `%{r}` and `%{t}`, which only explanations may use, a name that
+does not expand to a valid host name, an invalid address or prefix length, and
+an empty name after a colon are syntax errors. Every term of a record is checked
+before the first one is evaluated, so a syntax error after `-all` also fails the
+domain.
 
 
 ### Limits<a id="limits"></a>
@@ -241,8 +243,9 @@ and `--name=VALUE`, and `--` ends the options.
                             (default 1; 0 allows an empty list).
   -k, --keep-going          Skip domains whose policy fails permanently
                             instead of failing the whole run.
-      --strict              Treat RFC 7208 processing-limit violations as
-                            permanent failures instead of warnings.
+      --strict              Treat RFC 7208 processing-limit violations, and
+                            terms whose senders cannot be listed, such as ptr,
+                            as permanent failures instead of warnings.
   -r, --resolver ADDRESS    Query this DNS server instead of the system
                             resolver.
       --timeout SECONDS     Timeout of each attempt of a query (default 5).

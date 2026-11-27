@@ -152,6 +152,45 @@ for term in 'ptr' 'ptr:example.net'; do
   end
 done
 
+for term in 'ptr' 'a:%{l}.example.net' 'exists:%{i}._spf.example.net' 'include:%{h}._spf.example.net' \
+  'mx:%{p}.example.net'; do
+  begin "--strict: '${term}', which cannot be listed, fails the domain"
+  record "v=spf1 ip4:45.67.89.4 ${term} -all"
+  run --strict example.com
+  expect_rc 1
+  expect_out
+  expect_err "example.com: '${term}' "
+  expect_err ', a permanent failure with --strict'
+  end
+done
+
+begin '--strict: a redirect that needs a concrete sender fails the domain'
+record 'v=spf1 ip4:45.67.89.4 redirect=%{s}'
+run --strict example.com
+expect_rc 1
+expect_err "example.com: 'redirect=%{s}' needs a concrete sender for its macro, a permanent failure with --strict"
+end
+
+begin '--strict: such terms that do not pass are skipped'
+record 'v=spf1 -ptr ~a:%{l}.example.net ?exists:%{i}._spf.example.net ip4:45.67.89.4 -all'
+run --strict example.com
+expect_rc 0
+expect_out '45.67.89.4'
+expect_err_count 1 'the list may be broader than the policy'
+expect_no_err 'error'
+end
+
+begin '--strict with --keep-going: a domain with such a term is skipped'
+zone <<'EOF'
+example.com TXT "v=spf1 ip4:45.67.89.4 ptr -all"
+example.net TXT "v=spf1 ip4:81.2.69.0/24 -all"
+EOF
+run --strict --keep-going example.com example.net
+expect_rc 3
+expect_out '81.2.69.0/24'
+expect_err "example.com: 'ptr' cannot be enumerated, a permanent failure with --strict"
+end
+
 begin 'exists: a name without an A record matches no sender and adds nothing'
 record 'v=spf1 exists:check.example.net ip4:45.67.89.4 -all'
 printf '%s\n' 'check.example.net AAAA 2a0f:1234::1' | zone

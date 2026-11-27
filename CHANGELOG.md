@@ -30,6 +30,9 @@ and the project adheres to
   as `-all` does when its qualifier is `-`, `~` or `?`. Since an `exists` that
   does not pass is looked up too, its void lookup counts, and a temporary DNS
   failure of that lookup ends the run with exit status 4.
+- `--strict` also fails a domain whose policy authorizes senders that cannot be
+  listed: a passing `ptr`, or a passing term with a macro that needs a concrete
+  sender, such as `%{i}`. Without `--strict` they still warn.
 - The warnings about the DNS, void lookup and MX name limits name the address
   family, such as "for IPv6 senders", when only one family exceeds the limit.
 

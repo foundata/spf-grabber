@@ -368,8 +368,9 @@ deduplicated and sorted, IPv4 before IPv6.
                             (default 1; 0 allows an empty list).
   -k, --keep-going          Skip domains whose policy fails permanently
                             instead of failing the whole run.
-      --strict              Treat RFC 7208 processing-limit violations as
-                            permanent failures instead of warnings.
+      --strict              Treat RFC 7208 processing-limit violations, and
+                            terms whose senders cannot be listed, such as ptr,
+                            as permanent failures instead of warnings.
   -r, --resolver ADDRESS    Query this DNS server instead of the system
                             resolver.
       --timeout SECONDS     Timeout of each attempt of a query (default 5).
@@ -958,6 +959,28 @@ spf_limit() {
 }
 
 ###
+# Report a term that passes but whose senders cannot be listed, because they
+# depend on a particular connection: a warning, or with --strict a permanent
+# failure.
+# Globals:
+#   opt_strict - Read.
+# Arguments:
+#   $1 - Context for messages.
+#   $2 - Term.
+#   $3 - Reason.
+# Outputs:
+#   Writes the warning or the error to STDERR.
+# Returns:
+#   1 with --strict.
+spf_unlisted() {
+  if [ "${opt_strict}" -eq 0 ]; then
+    warn "${1}: '${2}' ${3}, it adds nothing to the list"
+    return 0
+  fi
+  fail "${1}: '${2}' ${3}, a permanent failure with --strict"
+}
+
+###
 # Warn once per domain given by the user when a mechanism that does not pass
 # precedes one that adds networks: the list may then be broader than the policy.
 # Globals:
@@ -1222,7 +1245,7 @@ spf_eval() {
           0) if [ "${macro_v}" -eq 1 ] && [ "${#fam}" -eq 2 ]; then fams=(4 6); fi ;;
           1)
             if [ "${pass}" -eq 0 ]; then nonpass="${term}" && continue; fi
-            warn "${ctx}: '${term}' needs a concrete sender for its macro, it adds nothing"
+            spf_unlisted "${ctx}" "${term}" 'needs a concrete sender for its macro' || return 1
             continue
             ;;
           *) fail "${ctx}: '${term}' names an invalid domain" || return ;;
@@ -1251,7 +1274,7 @@ spf_eval() {
           spf_mech_exists "${ctx}" "${ret}" "${term}" "${pass}" || return 1
           if [ "${t_end}" -eq 1 ]; then ended+="${family}"; fi
           ;;
-        *) warn "${ctx}: '${term}' cannot be enumerated, it adds nothing to the list" ;;
+        *) spf_unlisted "${ctx}" "${term}" 'cannot be enumerated' || return 1 ;;
       esac
     done
     u_fam="${fam}"
@@ -1267,7 +1290,10 @@ spf_eval() {
   spf_target "${redirect}" "${1}"
   case "$?" in
     0) ;;
-    1) warn "${ctx}: 'redirect=${redirect}' needs a concrete sender for its macro, it adds nothing" && return 0 ;;
+    1)
+      spf_unlisted "${ctx}" "redirect=${redirect}" 'needs a concrete sender for its macro'
+      return
+      ;;
     *) fail "${ctx}: 'redirect=${redirect}' names an invalid domain" || return ;;
   esac
   fams=("${fam}")
