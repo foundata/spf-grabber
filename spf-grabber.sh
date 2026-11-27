@@ -800,6 +800,23 @@ spf_target_name() {
 }
 
 ###
+# Expand a domain-spec and turn it into a query name.
+# Globals:
+#   ret - Set to the name.
+#   macro_out - Modified.
+# Arguments:
+#   $1 - Domain-spec.
+#   $2 - Current domain.
+# Returns:
+#   0 with the name, 1 if a macro needs a concrete sender, 2 on a syntax error
+#   or if the expansion is no valid host name.
+spf_target() {
+  spf_expand "${1}" "${2}"
+  case "$?" in 0) ;; 1) return 1 ;; *) return 2 ;; esac
+  spf_target_name "${ret}" || return 2
+}
+
+###
 # Parse and check one term of an SPF record.
 # Globals:
 #   t_kind - Set to all, include, a, mx, ptr, ip4, ip6, exists, redirect or
@@ -957,12 +974,12 @@ spf_add() {
 ###
 # Evaluate an a or mx mechanism that passes, from the t_* globals.
 # Globals:
-#   t_kind, t_name, t_len4, t_len6, RFC_MX_NAMES, HARD_MX_NAMES - Read.
+#   t_kind, t_len4, t_len6, RFC_MX_NAMES, HARD_MX_NAMES - Read.
 #   u_mx_names - Modified.
 #   dns_rr, dns_isvoid, ret - Modified by the helpers it calls.
 # Arguments:
 #   $1 - Context for messages.
-#   $2 - Current domain.
+#   $2 - Name to look up, expanded.
 #   $3 - Term.
 # Outputs:
 #   Writes errors, warnings and info lines to STDERR.
@@ -972,14 +989,6 @@ spf_mech_addr() {
   local kind="${t_kind}" len4="${t_len4:-32}" len6="${t_len6:-128}" name="${2}"
   local host='' rr='' family='' type='' len=''
   local -a hosts=() answers=() void=()
-  if [ -n "${t_name}" ]; then
-    if ! spf_expand "${t_name}" "${2}"; then
-      warn "${1}: '${3}' needs a concrete sender for its macro, it adds nothing"
-      return 0
-    fi
-    spf_target_name "${ret}" || fail "${1}: '${3}' names an invalid domain" || return
-    name="${ret}"
-  fi
   hosts=("${name}")
   if [ "${kind}" = 'mx' ]; then
     dns_query "${1}" "${name}" 'MX'
@@ -1020,28 +1029,21 @@ spf_mech_addr() {
 #   u_domain, u_lookups, u_void4, u_void6, MAX_DEPTH - Read.
 #   ret - Modified by the helpers it calls.
 # Arguments:
-#   $1 - Context for messages.
-#   $2 - Current domain.
-#   $3 - Recursion depth of the current domain.
-#   $4 - Chain that led to the current domain.
-#   $5 - 'include' or 'redirect'.
-#   $6 - Target domain-spec.
+#   $1 - Recursion depth of the current domain.
+#   $2 - Chain that led to the current domain.
+#   $3 - 'include' or 'redirect'.
+#   $4 - Target domain, expanded.
 # Outputs:
 #   Writes errors, warnings and info lines to STDERR.
 # Returns:
 #   1 on a permanent failure.
 spf_descend() {
-  local sep=':' target='' chain='' lookups='' void4='' void6=''
-  if [ "${5}" = 'redirect' ]; then sep='='; fi
-  if ! spf_expand "${6}" "${2}"; then
-    warn "${1}: '${5}${sep}${6}' needs a concrete sender for its macro, it adds nothing"
-    return 0
-  fi
-  spf_target_name "${ret}" || fail "${1}: '${5}${sep}${6}' names an invalid domain" || return
-  target="${ret}" chain="${4} > ${5}${sep}${ret}"
+  local sep=':' target="${4}" chain='' lookups='' void4='' void6=''
+  if [ "${3}" = 'redirect' ]; then sep='='; fi
+  chain="${2} > ${3}${sep}${target}"
   [ -z "${u_stack[${target}]+set}" ] \
     || fail "${u_domain}${chain}: loop, ${target} is already being evaluated" || return
-  [ "${3}" -lt "${MAX_DEPTH}" ] || fail "${u_domain}${chain}: recursion deeper than ${MAX_DEPTH} levels" || return
+  [ "${1}" -lt "${MAX_DEPTH}" ] || fail "${u_domain}${chain}: recursion deeper than ${MAX_DEPTH} levels" || return
   if [ -n "${u_done[${target}]+set}" ]; then
     # Evaluated once, counted again, as an SPF check would query it again.
     read -r lookups void4 void6 <<<"${u_done[${target}]}"
@@ -1051,7 +1053,7 @@ spf_descend() {
   fi
   lookups="${u_lookups}" void4="${u_void4}" void6="${u_void6}"
   u_stack["${target}"]='1'
-  spf_eval "${target}" "$((${3} + 1))" "${chain}" || return 1
+  spf_eval "${target}" "$((${1} + 1))" "${chain}" || return 1
   unset "u_stack[${target}]"
   u_done["${target}"]="$((u_lookups - lookups)) $((u_void4 - void4)) $((u_void6 - void6))"
 }
@@ -1106,16 +1108,33 @@ spf_eval() {
     if [ "${t_pass}" -eq 0 ]; then nonpass="${term}" && continue; fi
     case "${t_kind}" in ptr | exists) ;; *) spf_warn_broader "${ctx}" "${nonpass}" "${term}" ;; esac
     case "${t_kind}" in
+      a | mx | include)
+        spf_target "${t_name:-${1}}" "${1}"
+        case "$?" in
+          0) ;;
+          1) warn "${ctx}: '${term}' needs a concrete sender for its macro, it adds nothing" && continue ;;
+          *) fail "${ctx}: '${term}' names an invalid domain" || return ;;
+        esac
+        ;;
+      *) ;;
+    esac
+    case "${t_kind}" in
       ip4 | ip6) spf_add "${ctx}" "${term}" "${t_kind#ip}" "${t_addr}" "${t_len4}" || return 1 ;;
-      a | mx) spf_mech_addr "${ctx}" "${1}" "${term}" || return 1 ;;
-      include) spf_descend "${ctx}" "${1}" "${2}" "${3}" 'include' "${t_name}" || return 1 ;;
+      a | mx) spf_mech_addr "${ctx}" "${ret}" "${term}" || return 1 ;;
+      include) spf_descend "${2}" "${3}" 'include' "${ret}" || return 1 ;;
       *) warn "${ctx}: '${term}' cannot be enumerated, it adds nothing to the list" ;;
     esac
   done
   [ -n "${redirect}" ] || return 0
   spf_count "${ctx}" 1 0 0 || return 1
   spf_warn_broader "${ctx}" "${nonpass}" "redirect=${redirect}"
-  spf_descend "${ctx}" "${1}" "${2}" "${3}" 'redirect' "${redirect}"
+  spf_target "${redirect}" "${1}"
+  case "$?" in
+    0) ;;
+    1) warn "${ctx}: 'redirect=${redirect}' needs a concrete sender for its macro, it adds nothing" && return 0 ;;
+    *) fail "${ctx}: 'redirect=${redirect}' names an invalid domain" || return ;;
+  esac
+  spf_descend "${2}" "${3}" 'redirect' "${ret}"
 }
 
 ###
