@@ -934,8 +934,9 @@ spf_add() {
 ###
 # Evaluate an a or mx mechanism that passes, from the t_* globals.
 # Globals:
-#   t_kind, t_name, t_len4, t_len6 - Read.
+#   t_kind, t_name, t_len4, t_len6, RFC_MX_NAMES, HARD_MX_NAMES - Read.
 #   u_mx_names - Modified.
+#   dns_rr, dns_isvoid, ret - Modified by the helpers it calls.
 # Arguments:
 #   $1 - Context for messages.
 #   $2 - Current domain.
@@ -993,7 +994,8 @@ spf_mech_addr() {
 # Evaluate the policy of an include or redirect target.
 # Globals:
 #   u_stack, u_done - Read and modified.
-#   u_domain, u_lookups, u_void4, u_void6 - Read.
+#   u_domain, u_lookups, u_void4, u_void6, MAX_DEPTH - Read.
+#   ret - Modified by the helpers it calls.
 # Arguments:
 #   $1 - Context for messages.
 #   $2 - Current domain.
@@ -1036,6 +1038,7 @@ spf_descend() {
 # of every term, then evaluate the mechanisms in order and the redirect.
 # Globals:
 #   u_domain - Read.
+#   dns_rr, dns_isvoid, ret, t_* - Modified by the helpers it calls.
 # Arguments:
 #   $1 - Domain whose record is evaluated (the current domain).
 #   $2 - Recursion depth.
