@@ -21,6 +21,12 @@ and the project adheres to
 
 ### Changed
 
+- An `exists` whose name needs no concrete sender is looked up instead of
+  skipped with a warning. Without an A record it matches no sender. With one it
+  matches every sender: it fails the domain as `+all` does, or ends the record
+  as `-all` does when its qualifier is `-`, `~` or `?`. Since an `exists` that
+  does not pass is looked up too, its void lookup counts, and a temporary DNS
+  failure of that lookup ends the run with exit status 4.
 - The warning about more than two void lookups names the address family, such
   as "for IPv6 senders", when only one family exceeds the limit.
 

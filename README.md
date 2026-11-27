@@ -82,10 +82,10 @@ collects every network for which an SPF check could answer `pass`.
 ### Terms<a id="terms"></a>
 
 Mechanisms with the qualifier `+` or without a qualifier add networks. A
-mechanism with `-`, `~` or `?` is skipped without a DNS query. Such an exclusion
-cannot be expressed in a flat list, so when it comes before a mechanism that
-adds networks, `spf-grabber` warns once per domain that the list may be broader
-than the policy.
+mechanism with `-`, `~` or `?` is skipped without a DNS query, apart from
+`exists`. Such an exclusion cannot be expressed in a flat list, so when it
+comes before a mechanism that adds networks, `spf-grabber` warns once per domain
+that the list may be broader than the policy.
 
 |                    Term                    | What spf-grabber does |
 | ------------------------------------------ | --------------------- |
@@ -96,7 +96,8 @@ than the policy.
 | `redirect=NAME`                            | Reads the policy of NAME in place of the current one, after all mechanisms, when the record has no `all`. |
 | `-all`, `~all`, `?all`                     | Ends the record. Later terms and `redirect` are not read. |
 | `all`, `+all`                              | Fails the domain: the policy authorizes every address. |
-| `exists:NAME`, `ptr[:NAME]`                | Warns and adds nothing. |
+| `exists:NAME`                              | Looks up the A record of NAME, also for IPv6 senders. Without one, it matches no sender and adds nothing. With one, it matches every sender: without a qualifier or with `+`, it fails the domain as `+all` does; with `-`, `~` or `?`, it ends the record as `-all` does. |
+| `ptr[:NAME]`                               | Warns and adds nothing. |
 | `exp=...` and other `name=value` modifiers | Ignored.              |
 | Anything else                              | Fails the domain with a syntax error that quotes the term. |
 
@@ -135,7 +136,7 @@ always fail the domain.
 
 ### What cannot be listed<a id="not-listable"></a>
 
-The result of `exists`, of `ptr` and of a macro such as `%{i}` depends on the
+The result of `ptr` and of a term with a macro such as `%{i}` depends on the
 address or the sender of a particular connection. No finite list can represent
 them, so their senders are missing from the list. Exclusions with `-`, `~` or
 `?` cannot be represented either; the list then holds addresses that the policy
@@ -463,8 +464,8 @@ printf '%s\n' example.com example.org | spf-grabber --domains-file -
 
 - Exclusions with `-`, `~` and `?` cannot be represented, so the list may hold
   addresses that the policy rejects. `spf-grabber` warns when this can happen.
-- Senders that a policy authorizes through `exists`, `ptr` or a macro that needs
-  a concrete sender are missing from the list.
+- Senders that a policy authorizes through `ptr` or a macro that needs a
+  concrete sender are missing from the list.
 - The list reflects the DNS at the time of the run. Run it regularly, because
   the addresses behind `a`, `mx` and `include` change.
 - The list reflects the DNS view of the resolver. A resolver that serves an
@@ -475,7 +476,7 @@ printf '%s\n' example.com example.org | spf-grabber --domains-file -
   that matches. `spf-grabber` counts the lookups of the whole record, as for a
   sender that no mechanism matches, so a limit warning can concern senders that
   a real check accepts before it reaches the limit. Mechanisms that do not pass
-  are not queried, so their void lookups are not counted.
+  are not queried, apart from `exists`, so their void lookups are not counted.
 - `--output` needs `mv -T` (GNU coreutils or BusyBox) and refuses a symbolic
   link as FILE. On file systems with names of up to 255 bytes, such as ext4,
   XFS and Btrfs, the name of FILE can have at most 243 bytes, because the name

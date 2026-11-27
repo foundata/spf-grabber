@@ -287,7 +287,7 @@ declare -A u_nets=() u_stack=() u_done=()
 # Results of helper functions
 ret='' macro_out='' ip6=() dns_rr=() dns_isvoid='0'
 net_key='' net_text='' net_len='0' net_cleared='0' net_nonglobal='0'
-t_kind='' t_pass='1' t_name='' t_addr='' t_len4='' t_len6=''
+t_kind='' t_pass='1' t_name='' t_addr='' t_len4='' t_len6='' t_end='0'
 
 ###
 # Print an error, a warning (unless --quiet) or an info line (with --verbose)
@@ -1023,6 +1023,37 @@ spf_mech_addr() {
 }
 
 ###
+# Evaluate an exists mechanism whose name needs no concrete sender (RFC 7208
+# section 5.7): the name has an A record for every sender or for none; it is
+# an A record also for IPv6 senders.
+# Globals:
+#   t_end - Set to 1 if the mechanism matches and does not pass, which ends the
+#           record.
+#   dns_rr, dns_isvoid - Modified by dns_query.
+#   u_lookups*, u_void*, u_warn_* - Modified by spf_count.
+# Arguments:
+#   $1 - Context for messages.
+#   $2 - Name to look up, expanded.
+#   $3 - Term.
+#   $4 - 1 if the mechanism passes, else 0.
+# Outputs:
+#   Writes an error or info lines to STDERR.
+# Returns:
+#   1 on a permanent failure.
+spf_mech_exists() {
+  t_end='0'
+  dns_query "${1}" "${2}" 'A'
+  if [ "${dns_isvoid}" -eq 1 ]; then
+    info "${1}: '${3}' matches no sender"
+    spf_count "${1}" 0 1 1
+    return
+  fi
+  [ "${4}" -eq 0 ] || fail "${1}: '${3}' authorizes every address, which cannot be a list" || return
+  info "${1}: '${3}' matches every sender and ends the record"
+  t_end='1'
+}
+
+###
 # Evaluate the policy of an include or redirect target.
 # Globals:
 #   u_stack, u_done - Read and modified.
@@ -1104,15 +1135,20 @@ spf_eval() {
       include | a | mx | ptr | exists) spf_count "${ctx}" 1 0 0 || return 1 ;;
       *) ;;
     esac
-    # A mechanism that does not pass is skipped without a DNS query.
-    if [ "${t_pass}" -eq 0 ]; then nonpass="${term}" && continue; fi
+    # A mechanism that does not pass is skipped without a DNS query, apart from
+    # exists: when its name needs no concrete sender, it may end the record.
+    if [ "${t_pass}" -eq 0 ] && [ "${t_kind}" != 'exists' ]; then nonpass="${term}" && continue; fi
     case "${t_kind}" in ptr | exists) ;; *) spf_warn_broader "${ctx}" "${nonpass}" "${term}" ;; esac
     case "${t_kind}" in
-      a | mx | include)
+      a | mx | include | exists)
         spf_target "${t_name:-${1}}" "${1}"
         case "$?" in
           0) ;;
-          1) warn "${ctx}: '${term}' needs a concrete sender for its macro, it adds nothing" && continue ;;
+          1)
+            if [ "${t_pass}" -eq 0 ]; then nonpass="${term}" && continue; fi
+            warn "${ctx}: '${term}' needs a concrete sender for its macro, it adds nothing"
+            continue
+            ;;
           *) fail "${ctx}: '${term}' names an invalid domain" || return ;;
         esac
         ;;
@@ -1122,6 +1158,10 @@ spf_eval() {
       ip4 | ip6) spf_add "${ctx}" "${term}" "${t_kind#ip}" "${t_addr}" "${t_len4}" || return 1 ;;
       a | mx) spf_mech_addr "${ctx}" "${ret}" "${term}" || return 1 ;;
       include) spf_descend "${2}" "${3}" 'include' "${ret}" || return 1 ;;
+      exists)
+        spf_mech_exists "${ctx}" "${ret}" "${term}" "${t_pass}" || return 1
+        if [ "${t_end}" -eq 1 ]; then return 0; fi
+        ;;
       *) warn "${ctx}: '${term}' cannot be enumerated, it adds nothing to the list" ;;
     esac
   done

@@ -141,8 +141,8 @@ expect_rc 1
 expect_err 'example.com > include:_spf.example.net: no SPF record found'
 end
 
-for term in 'exists:%{i}._spf.example.net' 'exists:check.example.net' 'ptr' 'ptr:example.net'; do
-  begin "${term%%:*}: '${term}' cannot be enumerated, warns and adds nothing"
+for term in 'ptr' 'ptr:example.net'; do
+  begin "ptr: '${term}' cannot be enumerated, warns and adds nothing"
   record "v=spf1 ${term} ip4:45.67.89.4 -all"
   run example.com
   expect_rc 0
@@ -151,6 +151,97 @@ for term in 'exists:%{i}._spf.example.net' 'exists:check.example.net' 'ptr' 'ptr
   expect_query_count 1
   end
 done
+
+begin 'exists: a name without an A record matches no sender and adds nothing'
+record 'v=spf1 exists:check.example.net ip4:45.67.89.4 -all'
+printf '%s\n' 'check.example.net AAAA 2a0f:1234::1' | zone
+run example.com
+expect_rc 0
+expect_out '45.67.89.4'
+expect_no_err 'exists'
+expect_queries 1 'check.example.net. A'
+expect_query_count 2
+end
+
+begin 'exists: a passing name with an A record authorizes every address and fails'
+record 'v=spf1 ip4:45.67.89.4 exists:check.example.net -all'
+printf '%s\n' 'check.example.net A 127.0.0.2' | zone
+run example.com
+expect_rc 1
+expect_out
+expect_err "example.com: 'exists:check.example.net' authorizes every address, which cannot be a list"
+end
+
+begin 'exists: a matching name that does not pass ends the record'
+policy='v=spf1 ip4:45.67.89.4 -exists:%{d}.block.example.net ip4:45.67.89.5 include:_spf.example.net'
+policy+=' redirect=_spf.example.org'
+record "${policy}"
+printf '%s\n' 'example.com.block.example.net A 127.0.0.2' | zone
+run -v example.com
+expect_rc 0
+expect_out '45.67.89.4'
+expect_err "'-exists:%{d}.block.example.net' matches every sender and ends the record"
+expect_no_err 'broader'
+expect_query_count 2
+end
+
+begin 'exists: a passing name with an A record in an include fails the domain'
+zone <<'EOF'
+example.com TXT "v=spf1 ip4:45.67.89.4 include:_spf.example.net -all"
+_spf.example.net TXT "v=spf1 exists:allow.example.net -all"
+allow.example.net A 127.0.0.2
+EOF
+run example.com
+expect_rc 1
+expect_err "example.com > include:_spf.example.net: 'exists:allow.example.net' authorizes every address"
+end
+
+begin 'exists: a matching name that does not pass ends only the record of its include'
+zone <<'EOF'
+example.com TXT "v=spf1 include:_spf.example.net ip4:45.67.89.6 -all"
+_spf.example.net TXT "v=spf1 ip4:45.67.89.4 ~exists:block.example.net ip4:45.67.89.5 -all"
+block.example.net A 127.0.0.2
+EOF
+run example.com
+expect_rc 0
+expect_out '45.67.89.4' '45.67.89.6'
+end
+
+begin 'exists: a name that does not match and does not pass excludes nothing'
+record 'v=spf1 ?exists:%{o}.block.example.net ip4:45.67.89.5 -all'
+run example.com
+expect_rc 0
+expect_out '45.67.89.5'
+expect_no_err 'broader'
+expect_queries 1 'example.com.block.example.net. A'
+end
+
+begin 'exists: a name that needs a concrete sender warns and adds nothing'
+record 'v=spf1 exists:%{i}._spf.example.net ip4:45.67.89.4 -all'
+run example.com
+expect_rc 0
+expect_out '45.67.89.4'
+expect_err "'exists:%{i}._spf.example.net' needs a concrete sender for its macro, it adds nothing"
+expect_query_count 1
+end
+
+begin 'exists: one that needs a concrete sender and does not pass may make the list broader'
+record 'v=spf1 -exists:%{i}._spf.example.net ip4:45.67.89.4 -all'
+run example.com
+expect_rc 0
+expect_out '45.67.89.4'
+expect_err "'-exists:%{i}._spf.example.net' precedes 'ip4:45.67.89.4': the list may be broader than the policy"
+expect_query_count 1
+end
+
+begin 'exists: names without an A record are void lookups'
+policy='v=spf1 exists:v1.example.net exists:v2.example.net -exists:v3.example.net ip4:45.67.89.4 -all'
+record "${policy}"
+run example.com
+expect_rc 0
+expect_out '45.67.89.4'
+expect_err 'example.com: more than 2 void lookups (RFC 7208 section 4.6.4)'
+end
 
 begin 'redirect: used when the record has no all'
 zone <<'EOF'

@@ -123,14 +123,15 @@ expect_err_count 1 'the list may be broader than the policy'
 expect_err "'?ip4:45.67.89.3' precedes '+ip4:45.67.89.4'"
 end
 
-begin 'defect 4: mechanisms that do not pass make no DNS query'
+begin 'defect 4: mechanisms that do not pass make no DNS query, apart from exists'
 policy='v=spf1 -a:host.example.net ~mx:mail.example.net ?include:_spf.example.org -exists:x.example.org'
 policy+=' -ptr ip4:45.67.89.4 -all'
 record "${policy}"
 run example.com
 expect_rc 0
 expect_out '45.67.89.4'
-expect_query_count 1
+expect_queries 1 'x.example.org. A'
+expect_query_count 2
 end
 
 begin 'defect 4: no broader-list warning when exclusions only follow'
