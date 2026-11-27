@@ -22,7 +22,29 @@ TESTS_DIR="$(cd -- "${TESTS_DIR}" && pwd -P)" || exit 1
 readonly TESTS_DIR
 WORK="$(mktemp -d "${TMPDIR:-/var/tmp}/spf-grabber-tests.XXXXXXXXXX")" || exit 1
 readonly WORK
-trap 'rm -rf -- "${WORK}"' EXIT
+###
+# Remove the work directory.
+# Globals:
+#   WORK - Read.
+# Arguments:
+#   None
+cleanup() { rm -rf -- "${WORK}"; }
+
+###
+# Clean up after a signal, then end the run with that signal.
+# Arguments:
+#   $1 - Signal name.
+#   $2 - Exit status where the signal cannot end the run.
+exit_on_signal() {
+  trap - EXIT HUP INT TERM
+  cleanup
+  kill -s "${1}" "$$"
+  exit "${2}"
+}
+trap cleanup EXIT
+trap 'exit_on_signal HUP 129' HUP
+trap 'exit_on_signal INT 130' INT
+trap 'exit_on_signal TERM 143' TERM
 # The tests run the script under its installed name, which its messages carry.
 mkdir -- "${WORK}/install" || exit 1
 ln -s -- "${TESTS_DIR%/*}/spf-grabber.sh" "${WORK}/install/spf-grabber" || exit 1
@@ -135,13 +157,13 @@ expect_out() {
   fi
 }
 expect_err() {
-  local text
+  local text=''
   for text; do
     case "${err}" in *"${text}"*) ;; *) problem "standard error lacks: ${text}" ;; esac
   done
 }
 expect_no_err() {
-  local text
+  local text=''
   for text; do
     case "${err}" in *"${text}"*) problem "standard error holds: ${text}" ;; *) ;; esac
   done
@@ -161,14 +183,14 @@ expect_err_count() {
 #   expect_queries - $1: Expected number, $2: query as "NAME. TYPE".
 #   expect_query_count - $1: Expected number of all queries.
 expect_queries() {
-  local line n=0
+  local line='' n=0
   while IFS= read -r line; do
     if [ "${line}" = "${2}" ]; then n=$((n + 1)); fi
   done <"${FAKE_DIG_LOG}"
   if [ "${n}" -ne "${1}" ]; then problem "query '${2}' made ${n} times, expected ${1}"; fi
 }
 expect_query_count() {
-  local -a lines
+  local -a lines=()
   mapfile -t lines <"${FAKE_DIG_LOG}"
   if [ "${#lines[@]}" -ne "${1}" ]; then problem "${#lines[@]} DNS queries, expected ${1}"; fi
 }
@@ -198,12 +220,12 @@ expect_files() {
 }
 state() { stat -c '%i %Y %a' -- "${1}"; }
 expect_mode() {
-  local mode
+  local mode=''
   mode="$(stat -c %a -- "${1}")" || mode='?'
   if [ "${mode}" != "${2}" ]; then problem "${1##*/} has mode ${mode}, expected ${2}"; fi
 }
 expect_state() {
-  local now
+  local now=''
   now="$(state "${1}")"
   if [ "${now}" != "${2}" ]; then problem "${1##*/}: inode, mtime and mode '${now}', expected '${2}'"; fi
 }

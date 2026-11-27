@@ -10,7 +10,7 @@
 # shellcheck disable=SC2154 # the variables named above are set by tests/run.sh
 
 lookup_zone() {
-  local n terms=''
+  local n='' terms=''
   for ((n = 1; n <= ${1}; n++)); do
     terms+="a:h${n}.example.net "
     printf 'h%d.example.net A 45.67.89.%d\nh%d.example.net AAAA 2a0f:1234::%d\n' "${n}" "${n}" "${n}" "${n}" | zone
@@ -98,7 +98,7 @@ expect_err_count 1 'SPF record: v=spf1 a:h1.example.net'
 end
 
 chain_zone() {
-  local n
+  local n=''
   record 'v=spf1 include:d1.example.net -all'
   for ((n = 1; n < ${1}; n++)); do
     printf 'd%d.example.net TXT "v=spf1 include:d%d.example.net -all"\n' "${n}" "$((n + 1))" | zone

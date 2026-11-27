@@ -267,3 +267,40 @@ expect_err 'the IPv6 networks of the list cover more addresses than a /14 (--max
 run --max-total6 13 example.com
 expect_rc 0
 end
+
+# Non-ASCII input. spf-grabber works on bytes in the C locale, whatever locale
+# its caller uses; dig prints the other bytes of a TXT record as \DDD.
+begin 'non-ASCII bytes in a term are a syntax error'
+record 'v=spf1 a:m\195\164il.example.com ip4:45.67.89.4 -all'
+run example.com
+expect_rc 1
+expect_err "spf-grabber: error: example.com: syntax error in term 'a:m\\195\\164il.example.com'"
+end
+
+begin 'non-ASCII bytes in a macro are a syntax error'
+record 'v=spf1 exists:%{d}.m\195\164.example.net ip4:45.67.89.5 -all'
+run example.com
+expect_rc 1
+expect_err "syntax error in term 'exists:%{d}.m\\195\\164.example.net'"
+end
+
+begin 'bytes that are not UTF-8 are a syntax error'
+record 'v=spf1 ip4:45.67.89.6 \255\254 -all'
+run example.com
+expect_rc 1
+expect_err "syntax error in term '\\255\\254'"
+end
+
+begin 'a non-ASCII line in the domains file asks for the A-label form'
+printf '%s\n' 'example.com' 'bücher.example' >"${WORK}/domains"
+run -f "${WORK}/domains"
+expect_rc 2
+expect_err "invalid domain 'bücher.example'" 'A-label (xn--) form'
+end
+
+begin "the caller's locale does not change the result"
+record 'v=spf1 ip6:2a0f:1234:5678::/48 ip4:81.2.69.0/24 ip4:45.67.89.0/24 -all'
+LC_ALL='C.UTF-8' LANG='de_DE.UTF-8' LANGUAGE='de' run example.com
+expect_rc 0
+expect_out '45.67.89.0/24' '81.2.69.0/24' '2a0f:1234:5678::/48'
+end
