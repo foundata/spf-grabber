@@ -249,8 +249,10 @@ unless `--allow-non-global` is given: for IPv4 `0.0.0.0/8`, `10.0.0.0/8`,
 outside `2000::/3` and `2001:db8::/32`. A network counts as non-global when it
 lies inside such a range or contains one.
 
-Diagnostics go to standard error as lines that start with `spf-grabber: error:`,
-`spf-grabber: warning:` and, with `--verbose`, `spf-grabber: info:`. Error
+Diagnostics go to standard error as lines that start with the name the command
+was run under, `spf-grabber` once installed, followed by `error:`, `warning:`
+and, with `--verbose`, `info:`. On a terminal they are colored, unless
+`NO_COLOR` is set to a non-empty value or `TERM` is unset or `dumb`. Error
 messages name the domain given on the command line and the chain of includes and
 redirects that led to the failing record, for example
 `example.com > include:_spf.example.net`.

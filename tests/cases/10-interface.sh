@@ -143,7 +143,8 @@ begin 'the shell check refuses a shell that is not Bash'
 rc="$?"
 slurp "${WORK}/stderr" && err="${ret}"
 expect_rc 1
-expect_err 'spf-grabber: error: Bash 4.4 or newer is required'
+# Sourced, the script takes the name of the runner, so only the text counts.
+expect_err ': error: Bash 4.4 or newer is required'
 end
 
 begin 'a missing dig executable is exit status 1'

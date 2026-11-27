@@ -20,10 +20,13 @@ exec </dev/null
 case "${BASH_SOURCE[0]}" in */*) TESTS_DIR="${BASH_SOURCE[0]%/*}" ;; *) TESTS_DIR='.' ;; esac
 TESTS_DIR="$(cd -- "${TESTS_DIR}" && pwd -P)" || exit 1
 readonly TESTS_DIR
-readonly TOOL="${TESTS_DIR%/*}/spf-grabber.sh"
 WORK="$(mktemp -d "${TMPDIR:-/var/tmp}/spf-grabber-tests.XXXXXXXXXX")" || exit 1
 readonly WORK
 trap 'rm -rf -- "${WORK}"' EXIT
+# The tests run the script under its installed name, which its messages carry.
+mkdir -- "${WORK}/install" || exit 1
+ln -s -- "${TESTS_DIR%/*}/spf-grabber.sh" "${WORK}/install/spf-grabber" || exit 1
+readonly TOOL="${WORK}/install/spf-grabber"
 readonly OUT_DIR="${WORK}/out"
 real_chmod="$(command -v chmod)" || exit 1
 # shellcheck disable=SC2034 # used by the case files

@@ -10,22 +10,248 @@
 
 # The version check comes first and uses syntax that other shells can parse.
 if [ -z "${BASH_VERSION:-}" ]; then
-  printf '%s\n' 'spf-grabber: error: Bash 4.4 or newer is required' >&2
+  printf '%s: error: %s\n' "${0##*/}" 'Bash 4.4 or newer is required' >&2
   exit 1
 fi
 if [ "${BASH_VERSINFO[0]}" -lt 4 ] \
   || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -lt 4 ]; }; then
-  printf 'spf-grabber: error: Bash 4.4 or newer is required, not %s\n' "${BASH_VERSION}" >&2
+  printf '%s: error: Bash 4.4 or newer is required, not %s\n' "${0##*/}" "${BASH_VERSION}" >&2
   exit 1
 fi
 
+# --- BOILERPLATE START v2.0.0 ---
+# Consistent environment for predictable tool and shell behavior
 export PATH="${PATH:-/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin}"
+# C.UTF-8 where it exists, C otherwise: both sort by code point, keep [a-z] to
+# ASCII and print untranslated messages. "locale charmap" succeeds for missing
+# locales too, so only the charmap it prints proves that a locale exists.
+LC_ALL='C'
+if command -v locale >/dev/null 2>&1; then
+  for locale_candidate in 'C.UTF-8' 'C.utf8'; do
+    if [ "$(LC_ALL="${locale_candidate}" locale charmap 2>/dev/null || true)" = 'UTF-8' ]; then
+      LC_ALL="${locale_candidate}"
+      break
+    fi
+  done
+  unset locale_candidate
+fi
+export LC_ALL
+unset LANGUAGE # GNU gettext reads it before LC_ALL
+set -u         # no uninitialized variables
+# shellcheck disable=SC3040 # pipefail is only switched off where the shell has it
+set -o 2>/dev/null | grep -Fq 'pipefail' && set +o pipefail # same pipeline status in every shell
+
+# Configure msg() messages (override via the environment or by assignment in the
+# script; an assignment before a single msg call persists in some shells)
+: "${DEBUG:=0}"          # 1: Print debug messages. Any other value: no debug messages.
+: "${MSG_TIMESTAMP:=0}"  # 0: No timestamp (TS) prefix. 1: Unix TS. 2: ISO 8601 TS.
+: "${MSG_SCRIPTNAME:=1}" # 1: Script name prefix. 0: No script name prefix.
+
+# Formatting codes for messages on STDERR: ANSI if STDERR is a terminal, NO_COLOR
+# is empty and TERM is set and not "dumb"; empty otherwise.
+if [ -t 2 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != 'dumb' ]; then
+  x1b="$(printf '\033')" # escape byte (0x1b) (shown as ^[ in most editors)
+  # terminfo|termcap comments for reference; alternative for ancient systems:
+  # FMT_FOO="$(tput terminfo_foo 2>/dev/null || tput termcap_foo 2>/dev/null)"
+  FMT_RESET="${x1b}(B${x1b}[m" # sgr0|me (G0 charset/US-ASCII, attributes reset)
+  FMT_BOLD="${x1b}[1m"         # bold|md
+  FMT_UL="${x1b}[4m"           # smul|us
+  FMT_SO="${x1b}[7m"           # smso|so (standout, reverse video)
+  FMT_RED="${x1b}[31m"         # setaf N|AF N (1=red)
+  FMT_GREEN="${x1b}[32m"       # setaf N|AF N (2=green)
+  FMT_YELLOW="${x1b}[33m"      # setaf N|AF N (3=yellow)
+  FMT_BLUE="${x1b}[34m"        # setaf N|AF N (4=blue)
+  unset x1b
+else
+  FMT_RESET='' FMT_BOLD='' FMT_UL='' FMT_SO='' FMT_RED='' FMT_GREEN='' FMT_YELLOW='' FMT_BLUE=''
+fi
+# shellcheck disable=SC2034 # boilerplate variables, needed but may be unused
+readonly FMT_RESET FMT_BOLD FMT_UL FMT_SO FMT_RED FMT_GREEN FMT_YELLOW FMT_BLUE
+
+###
+# Print a formatted message to STDERR. STDOUT stays free for the script's data.
+# Options:
+#   -e, --error     Error message (label "error:", bold red).
+#   -w, --warning   Warning message (label "warning:", bold yellow).
+#   -s, --success   Success message (bold green).
+#   -i, --info      Info message (bold blue).
+#   -d, --debug     Debug message (label "debug:", standout), only if DEBUG=1.
+# Globals:
+#   DEBUG          - 1 enables -d/--debug messages.
+#   MSG_TIMESTAMP  - 1: Unix timestamp as first prefix.
+#                    2: ISO 8601 timestamp as first prefix.
+#   MSG_SCRIPTNAME - 0 disables the script name prefix.
+#   FMT_*          - Read.
+# Arguments:
+#   $1 - Optional flag (see "Options").
+#   $@ - Message to print.
+# Outputs:
+#   The message to STDERR, e.g. "myscript: error: cannot read 'foo.conf'".
+# Returns:
+#   0, also if STDERR is closed or full. A broken pipe on STDERR still ends
+#   the script with SIGPIPE.
+# shellcheck disable=SC2329 # boilerplate helper, may be unused
+msg() {
+  local _msg_color='' _msg_label='' _msg_prefix=''
+  case "${1:-}" in
+    '-e' | '--error')
+      _msg_color="${FMT_BOLD}${FMT_RED}"
+      _msg_label='error: '
+      ;;
+    '-w' | '--warning')
+      _msg_color="${FMT_BOLD}${FMT_YELLOW}"
+      _msg_label='warning: '
+      ;;
+    '-s' | '--success')
+      _msg_color="${FMT_BOLD}${FMT_GREEN}"
+      ;;
+    '-i' | '--info')
+      _msg_color="${FMT_BOLD}${FMT_BLUE}"
+      ;;
+    '-d' | '--dbg' | '--debug')
+      [ "${DEBUG:-0}" = '1' ] || return 0
+      _msg_color="${FMT_SO}"
+      _msg_label='debug: '
+      ;;
+    *) false ;;
+  esac && shift
+  case "${MSG_TIMESTAMP:-0}" in
+    '1') _msg_prefix="[$(date '+%s')] " ;;                  # non-POSIX but widely available: %s
+    '2') _msg_prefix="[$(date '+%Y-%m-%dT%H:%M:%S%z')] " ;; # non-POSIX but widely available: %z
+    *) ;;
+  esac
+  case "${MSG_SCRIPTNAME:-1}" in
+    '0') ;;
+    *) _msg_prefix="${_msg_prefix}${0##*/}: " ;;
+  esac
+  # A closed or full STDERR must not turn the message into the caller's failure
+  printf '%s%s%s%s%s\n' "${_msg_color}" "${_msg_prefix}" "${_msg_label}" "$*" "${FMT_RESET}" >&2 || true
+}
+
+###
+# Manage cleanup commands on exit/interrupt (LIFO order). Every push sets the
+# traps, replacing the script's own EXIT, HUP, INT and TERM traps: EXIT runs
+# the stack; HUP, INT and TERM run it and then end the script with the same
+# signal, so that callers see it. Where the signal cannot end the script (PID 1
+# in a container; oksh and zsh deliver it only after the trap), the script
+# exits with 129, 130 or 143 (128 + signal number) instead.
+# Globals:
+#   _trap_stack - Newline-separated list of commands (newest first).
+#                 Modified by push/pop/run operations.
+# Arguments:
+#   $1      - Action: push (add to stack), pop (remove last (no execute)),
+#             or run (execute all & clear).
+#   $2      - Command to register (required for push). It runs in the current
+#             shell when the stack runs: single-quote it to use the values that
+#             global variables have then, and expand function-local values at
+#             push time. Under set -u, an unset variable in a command ends the
+#             stack; use ${var:-} where a variable may be unset.
+# Outputs:
+#   A usage message to STDERR on invalid usage.
+# Returns:
+#   0 on success, 1 on invalid usage.
+# Example:
+#   tmp_dir="$(mktemp -d)" || exit 1
+#   trap_stack push 'rm -rf -- "${tmp_dir}"'
+#   trap_stack pop
+#   trap_stack run
+_trap_stack=''
+# shellcheck disable=SC2329 # boilerplate helper, may be unused
+trap_stack() {
+  case "${1:-}" in
+    'push')
+      if [ -z "${2:-}" ]; then
+        msg -e 'usage: trap_stack push <command>'
+        return 1
+      fi
+      # line break is needed (stack delimiter)
+      _trap_stack="${2}${_trap_stack:+
+${_trap_stack}}"
+      trap 'trap_stack run' EXIT
+      trap 'trap_stack run; kill -s HUP "$$"; exit 129' HUP
+      trap 'trap_stack run; kill -s INT "$$"; exit 130' INT
+      trap 'trap_stack run; kill -s TERM "$$"; exit 143' TERM
+      ;;
+    'pop')
+      _trap_stack="$(printf '%s\n' "${_trap_stack}" | tail -n +2)"
+      if [ -z "${_trap_stack}" ]; then
+        trap - EXIT HUP INT TERM
+      fi
+      ;;
+    'run')
+      while [ -n "${_trap_stack}" ]; do
+        eval "$(printf '%s\n' "${_trap_stack}" | head -n 1)" || true
+        _trap_stack="$(printf '%s\n' "${_trap_stack}" | tail -n +2)"
+      done
+      # the signal traps' kill needs the default action
+      trap - EXIT HUP INT TERM
+      ;;
+    *)
+      msg -e 'usage: trap_stack push|pop|run [cmd]'
+      return 1
+      ;;
+  esac
+}
+
+###
+# Check if commands are available.
+# Options:
+#   -r  Required mode: exit with error if any command is missing.
+# Arguments:
+#   $@ - Command names to check.
+# Outputs:
+#   An error message to STDERR for a missing command in required mode.
+# Returns:
+#   0 if all commands exist.
+#   1 if any missing (or exit 1 if -r is set).
+# shellcheck disable=SC2329 # boilerplate helper, may be unused
+check_cmd() {
+  local _check_cmd_required='0' _check_cmd_name=''
+  if [ "${1:-}" = '-r' ]; then
+    _check_cmd_required='1'
+    shift
+  fi
+  for _check_cmd_name in "$@"; do
+    # no "--": checkbashisms rejects it, and command names never start with "-"
+    command -v "${_check_cmd_name}" >/dev/null 2>&1 && continue
+    [ "${_check_cmd_required}" = '1' ] || return 1
+    msg -e "required command not found: ${_check_cmd_name}"
+    exit 1
+  done
+  return 0
+}
+
+###
+# Run a command that should never fail. If the command fails, print an error
+# and exit immediately.
+# Arguments:
+#   $@ - Command and arguments to execute.
+# Outputs:
+#   Error message to STDERR on failure.
+# Returns:
+#   0 on success. Exits with the command's exit status on failure.
+# shellcheck disable=SC2329 # boilerplate helper, may be unused
+ensure() {
+  local _ensure_status='0'
+  "$@"
+  _ensure_status="$?"
+  if [ "${_ensure_status}" -ne 0 ]; then
+    msg -e "command failed (exit status ${_ensure_status}): $*"
+    exit "${_ensure_status}"
+  fi
+  return 0
+}
+
+# Convenience wrappers (see the used functions for documentation)
+# shellcheck disable=SC2329 # boilerplate helper, may be unused
+require_cmd() { check_cmd -r "$@"; }
+# --- BOILERPLATE END v2.0.0 ---
+
 # The C locale gives case conversion, patterns and sort plain byte semantics,
 # which is what host names, addresses and the hex sort keys need.
 export LC_ALL='C'
-readonly LC_ALL
-set -u
-set +o pipefail
+# The message format does not depend on the environment.
+MSG_TIMESTAMP='0' MSG_SCRIPTNAME='1'
 shopt -s extglob
 
 readonly VERSION='1.0.0'
@@ -57,24 +283,28 @@ net_key='' net_text='' net_len='0' net_cleared='0' net_nonglobal='0'
 t_kind='' t_pass='1' t_name='' t_addr='' t_len4='' t_len6=''
 
 ###
-# Print an error, a warning (unless --quiet) or an info line (with --verbose).
-# fail returns 1 after the error; die takes an exit status first and exits.
+# Print an error, a warning (unless --quiet) or an info line (with --verbose)
+# through msg. fail returns 1 after the error; die takes an exit status first
+# and exits.
 # Globals:
-#   PROG, opt_quiet, opt_verbose - Read.
+#   opt_quiet, opt_verbose - Read.
 # Arguments:
 #   $@ - Message.
 # Outputs:
 #   Writes the message to STDERR.
 # Returns:
-#   warn and info 0, also if STDERR cannot be written.
-err() { printf '%s: error: %s\n' "${PROG}" "$*" >&2; }
-fail() { err "$@" && return 1; }
+#   err, warn and info 0, also if STDERR is closed or full.
+err() { msg -e "$*"; }
+fail() {
+  err "$@"
+  return 1
+}
 die() {
   err "${@:2}"
   exit "${1}"
 }
-warn() { if [ "${opt_quiet}" -eq 0 ]; then printf '%s: warning: %s\n' "${PROG}" "$*" >&2 || true; fi; }
-info() { if [ "${opt_verbose}" -eq 1 ]; then printf '%s: info: %s\n' "${PROG}" "$*" >&2 || true; fi; }
+warn() { if [ "${opt_quiet}" -eq 0 ]; then msg -w "$*"; fi; }
+info() { if [ "${opt_verbose}" -eq 1 ]; then msg -i "info: $*"; fi; }
 
 ###
 # Report a usage error and exit with status 2.
@@ -144,6 +374,7 @@ deduplicated and sorted, IPv4 before IPv6.
 
 Environment:
   SPF_GRABBER_DIG           The dig executable to run (default: dig in PATH).
+  NO_COLOR                  A non-empty value turns off colored messages.
 
 Exit status:
   0  Success.
@@ -1115,26 +1346,12 @@ parse_args() {
 }
 
 ###
-# Remove the temporary output file on every exit path.
-# Globals:
-#   tmp_file - Read.
-# Arguments:
-#   None
-# Returns:
-#   Exits with the exit status the trap was entered with.
-# shellcheck disable=SC2329 # invoked by the EXIT trap
-cleanup() {
-  local status="$?"
-  if [ -n "${tmp_file}" ]; then rm -f -- "${tmp_file}"; fi
-  exit "${status}"
-}
-
-###
 # Main entry point.
 # Globals:
 #   SPF_GRABBER_DIG, NON_GLOBAL4, domain_args, domain_files, domains, result,
 #   opt_* - Read.
 #   dig_bin, ng4 - Set.
+#   tmp_file - Removed on every exit path.
 # Arguments:
 #   $@ - Command-line arguments.
 # Outputs:
@@ -1143,10 +1360,8 @@ cleanup() {
 #   Exits with a status documented in the help text.
 main() {
   local domain file range skipped='0'
-  trap cleanup EXIT
-  trap 'exit 129' HUP
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
+  # shellcheck disable=SC2016 # expanded when the stack runs
+  trap_stack push 'if [ -n "${tmp_file}" ]; then rm -f -- "${tmp_file}"; fi'
   parse_args "$@"
   for domain in "${domain_args[@]}"; do add_domain "${domain}"; done
   for file in "${domain_files[@]}"; do
@@ -1156,10 +1371,12 @@ main() {
   done
   [ "${#domains[@]}" -gt 0 ] || usage_error 'no domain given'
   dig_bin="${SPF_GRABBER_DIG:-dig}"
-  if ! command -v -- "${dig_bin}" >/dev/null 2>&1; then
-    die 1 "cannot run '${dig_bin}': install dig (bind9-dnsutils or bind-utils) or set SPF_GRABBER_DIG"
+  check_cmd "${dig_bin}" \
+    || die 1 "cannot run '${dig_bin}': install dig (bind9-dnsutils or bind-utils) or set SPF_GRABBER_DIG"
+  if [ -n "${opt_output}" ]; then
+    require_cmd 'mktemp'
+    check_output
   fi
-  if [ -n "${opt_output}" ]; then check_output; fi
   for range in "${NON_GLOBAL4[@]}"; do
     ipv4_parse "${range%/*}"
     ng4+=("${ret} ${range#*/}")

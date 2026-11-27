@@ -108,7 +108,7 @@ again before you continue.
 
 1. **Decide the version.** Follow Semantic Versioning against what users depend
    on: the command name, the options, the output on standard output, the exit
-   statuses and `SPF_GRABBER_DIG`.
+   statuses, `SPF_GRABBER_DIG` and `NO_COLOR`.
 
    ```sh
    version="<CHANGEME version>" # major.minor.patch

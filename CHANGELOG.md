@@ -17,8 +17,9 @@ and the project adheres to
 ### Added
 
 - `--domains-file` reads domains from a file or standard input.
-- `--output` writes the list to a file atomically; `--mode` sets the mode of a
-  new file.
+- `--output` writes the list to a file atomically and removes its temporary
+  file when the run ends, also on `SIGHUP`, `SIGINT` and `SIGTERM`; `--mode`
+  sets the mode of a new file.
 - `--cidr` prints a prefix length for single addresses too.
 - Warnings when a policy exceeds the RFC 7208 processing limits; `--strict`
   turns them into failures.
@@ -30,6 +31,8 @@ and the project adheres to
   delimiters.
 - `SPF_GRABBER_DIG` names the `dig` executable to run.
 - `--collapse` drops networks that another listed network covers.
+- Messages are colored on a terminal; `NO_COLOR`, `TERM=dumb` or an unset
+  `TERM` turns that off.
 
 ### Changed
 
@@ -39,12 +42,13 @@ and the project adheres to
   with fewer than `--min-entries` entries fail the run.
 - Networks outside global unicast space are dropped unless `--allow-non-global`
   is given.
-- SIGHUP, SIGINT and SIGTERM end the run with exit status 129, 130 or 143.
 - Improved documentation.
 - Lists that cover more addresses than `--max-total4` or `--max-total6` allow
   fail the run.
 - The script is `spf-grabber.sh` in the repository; it is still installed as
   `spf-grabber`.
+- Messages start with the name the command was run under, so `spf-grabber.sh`
+  when run from the repository.
 
 ### Fixed
 
