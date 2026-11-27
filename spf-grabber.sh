@@ -264,6 +264,9 @@ readonly RFC_LOOKUPS='10' RFC_VOIDS='2' RFC_MX_NAMES='10' HARD_LOOKUPS='100' HAR
 readonly -a NON_GLOBAL4=('0.0.0.0/8' '10.0.0.0/8' '100.64.0.0/10' '127.0.0.0/8'
   '169.254.0.0/16' '172.16.0.0/12' '192.0.0.0/24' '192.0.2.0/24' '192.168.0.0/16'
   '198.18.0.0/15' '198.51.100.0/24' '203.0.113.0/24' '224.0.0.0/3')
+# Inside 2000::/3, but documentation (RFC 3849, RFC 9637) or benchmarking
+# (RFC 5180) space; everything outside 2000::/3 is non-global as well
+readonly -a NON_GLOBAL6=('2001:db8::/32' '3fff::/20' '2001:2::/48')
 
 # Options
 opt_output='' opt_mode='' opt_family='' opt_ipv4='0' opt_ipv6='0' opt_cidr='0'
@@ -273,7 +276,7 @@ opt_quiet='0' opt_verbose='0'
 
 # Run state
 dig_bin='' tmp_file='' out_dir='' out_base=''
-domains=() domain_args=() domain_files=() result=() ng4=()
+domains=() domain_args=() domain_files=() result=() ng4=() ng6=()
 declare -A domain_seen=() all_nets=() dns_cache=() dns_void=()
 
 # State of the domain given by the user that is being evaluated
@@ -522,6 +525,8 @@ ipv6_format() {
 # Validate a network, clear its host bits and classify it.
 # Globals:
 #   ng4 - Read: the non-global IPv4 ranges as "integer length".
+#   ng6 - Read: the non-global IPv6 ranges inside 2000::/3 as "first 48 bits
+#         as integer, length".
 #   net_key - Set to the sort key: family, address in hex, '/', length.
 #   net_text, net_len - Set to the normalized network and its length.
 #   net_cleared - Set to 1 if host bits were cleared.
@@ -555,13 +560,14 @@ net_parse() {
     before="${ip6[*]}"
     ipv6_mask "${len}"
     if [ "${before}" != "${ip6[*]}" ]; then net_cleared='1'; fi
-    # Non-global: not inside 2000::/3, or overlapping 2001:db8::/32
-    net="$(((ip6[0] << 16) | ip6[1]))" m="${len}"
-    if [ "${m}" -gt 32 ]; then m='32'; fi
-    if [ "${len}" -lt 3 ] || [ "$((ip6[0] & 0xE000))" -ne "$((0x2000))" ] \
-      || [ "$((net >> (32 - m)))" -eq "$((0x20010db8 >> (32 - m)))" ]; then
-      net_nonglobal='1'
-    fi
+    # Non-global: not inside 2000::/3, or overlapping a range of ng6
+    if [ "${len}" -lt 3 ] || [ "$((ip6[0] & 0xE000))" -ne "$((0x2000))" ]; then net_nonglobal='1'; fi
+    net="$(((ip6[0] << 32) | (ip6[1] << 16) | ip6[2]))"
+    for range in "${ng6[@]}"; do
+      rnet="${range% *}" m="${range#* }"
+      if [ "${len}" -lt "${m}" ]; then m="${len}"; fi
+      if [ "$((net >> (48 - m)))" -eq "$((rnet >> (48 - m)))" ]; then net_nonglobal='1'; fi
+    done
     printf -v hex '%04x' "${ip6[@]}"
     printf -v net_key '6%s/%03d' "${hex}" "${len}"
     ipv6_format
@@ -1352,9 +1358,9 @@ parse_args() {
 ###
 # Main entry point.
 # Globals:
-#   SPF_GRABBER_DIG, NON_GLOBAL4, domain_args, domain_files, domains, result,
-#   opt_* - Read.
-#   dig_bin, ng4 - Set.
+#   SPF_GRABBER_DIG, NON_GLOBAL4, NON_GLOBAL6, domain_args, domain_files,
+#   domains, result, opt_* - Read.
+#   dig_bin, ng4, ng6 - Set.
 #   tmp_file - Removed on every exit path.
 # Arguments:
 #   $@ - Command-line arguments.
@@ -1384,6 +1390,10 @@ main() {
   for range in "${NON_GLOBAL4[@]}"; do
     ipv4_parse "${range%/*}"
     ng4+=("${ret} ${range#*/}")
+  done
+  for range in "${NON_GLOBAL6[@]}"; do
+    ipv6_parse "${range%/*}"
+    ng6+=("$(((ip6[0] << 32) | (ip6[1] << 16) | ip6[2])) ${range#*/}")
   done
   for domain in "${domains[@]}"; do
     if ! eval_user_domain "${domain}"; then

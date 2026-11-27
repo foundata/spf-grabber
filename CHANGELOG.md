@@ -40,8 +40,8 @@ and the project adheres to
   prefix length, and IPv4 networks come before IPv6 networks.
 - `+all`, networks shorter than `--min-prefix4` or `--min-prefix6` and lists
   with fewer than `--min-entries` entries fail the run.
-- Networks outside global unicast space are dropped unless `--allow-non-global`
-  is given.
+- Networks outside global unicast space, including the documentation and
+  benchmarking ranges, are dropped unless `--allow-non-global` is given.
 - Improved documentation.
 - Lists that cover more addresses than `--max-total4` or `--max-total6` allow
   fail the run.

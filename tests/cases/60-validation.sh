@@ -148,22 +148,27 @@ expect_out "${kept[@]}"
 expect_no_err 'dropped'
 end
 
-begin 'non-global: IPv6 networks outside 2000::/3 or overlapping 2001:db8::/32 are dropped'
+begin 'non-global: IPv6 networks outside 2000::/3 or overlapping the documentation and benchmarking ranges'
 inside=(::1 :: ::ffff:45.67.89.4 64:ff9b::1 100::1 fc00::1 fd12:3456::1 fe80::1 ff02::1 2001:db8::1
-  2001:db8:ffff::/48 2001:d00::/24 4000::1 1fff:ffff::1)
+  2001:db8:ffff::/48 2001:d00::/24 4000::1 1fff:ffff::1 3fff::/20 3fff:0:1::1 3fff:fff:ffff::1
+  3fff::/16 2001:2::/48 2001:2:0:1::1 2001::/30)
 record "v=spf1 ${inside[*]/#/ip6:} ip6:2a0f:1234::1 -all"
 run example.com
 expect_rc 0
 expect_out '2a0f:1234::1'
 for net in "${inside[@]}"; do expect_err "ip6:${net}: dropped "; done
-expect_err 'dropped 2001:d00::/24, it is not global unicast'
+expect_err 'dropped 2001:d00::/24, it is not global unicast' 'dropped 3fff::/20, it is not global unicast' \
+  'dropped 2001:2::/48, it is not global unicast'
 end
 
 begin 'non-global: IPv6 neighbours are kept'
-record 'v=spf1 ip6:2000::1 ip6:2001:db7:ffff:ffff::1 ip6:2001:db9::1 ip6:3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff -all'
+neighbours=(2000::1 2001:db7:ffff:ffff::1 2001:db9::1 3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff 3fff:1000::1
+  2001:1:ffff:ffff::1 2001:2:1::1)
+record "v=spf1 ${neighbours[*]/#/ip6:} -all"
 run example.com
 expect_rc 0
-expect_out '2000::1' '2001:db7:ffff:ffff::1' '2001:db9::1' '3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff'
+expect_out '2000::1' '2001:1:ffff:ffff::1' '2001:2:1::1' '2001:db7:ffff:ffff::1' '2001:db9::1' '3fff:1000::1' \
+  '3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff'
 end
 
 begin 'non-global: --allow-non-global keeps them'
