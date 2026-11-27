@@ -506,6 +506,8 @@ an
 [SPDX software bill of materials (SBOM)](https://en.wikipedia.org/wiki/Software_Package_Data_Exchange).
 <!--REUSE-IgnoreEnd-->
 
+[![REUSE status](https://api.reuse.software/badge/github.com/foundata/spf-grabber)](https://api.reuse.software/info/github.com/foundata/spf-grabber)
+
 
 ### Trademarks<a id="trademarks"></a>
 
