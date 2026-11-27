@@ -217,6 +217,17 @@ for digits in 0 00 000000; do
 done
 end
 
+begin 'macros: a transformer with thousands of digits is expanded quickly'
+printf -v digits '%08000d' 2
+record "v=spf1 a:x.%{d${digits}} ip4:45.67.89.4 -all"
+printf '%s\n' 'x.example.com A 81.2.69.144' | zone
+start="${SECONDS}"
+run example.com
+expect_rc 0
+expect_out '45.67.89.4' '81.2.69.144'
+if [ "$((SECONDS - start))" -ge 2 ]; then problem 'the expansion took 2 seconds or more'; fi
+end
+
 begin 'macros: any number of digits, leading zeros do not count'
 zone <<'EOF'
 mail.example.com TXT "v=spf1 a:x.%{d1000} a:y.%{d0002} a:z.%{d00000000000000000001} -all"

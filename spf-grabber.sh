@@ -747,19 +747,30 @@ spf_macro_d() {
 #   0 if expanded, 1 if another macro needs a concrete sender, 2 on a syntax
 #   error.
 spf_expand() {
-  local rest="${1}" pct='%' status='0' spec=''
+  local rest="${1}" pct='%' status='0' spec='' tail='' digits=''
   ret=''
   while :; do
     ret+="${rest%%"${pct}"*}"
     [ "${rest}" != "${rest#*"${pct}"}" ] || return "${status}"
     rest="${rest#*"${pct}"}"
     case "${rest}" in
-      '{'[dD]*([0-9])?([rR])*([-.+,/_=])'}'*)
+      '{'*'}'*)
+        # Checked with plain expansions: extended globs take quadratic time on
+        # a long digit string.
         spec="${rest%%\}*}" rest="${rest#*\}}"
-        spf_macro_d "${2}" "${spec:2}" || return 2
-        ret+="${macro_out}"
+        spec="${spec:1}" tail="${spec:1}"
+        digits="${tail%%[!0-9]*}" tail="${tail:${#digits}}"
+        case "${tail}" in [rR]*) tail="${tail:1}" ;; *) ;; esac
+        case "${tail}" in *[!-.+,/_=]*) return 2 ;; *) ;; esac
+        case "${spec}" in
+          [dD]*)
+            spf_macro_d "${2}" "${spec:1}" || return 2
+            ret+="${macro_out}"
+            ;;
+          [slodiphvSLODIPHV]*) status='1' ;;
+          *) return 2 ;;
+        esac
         ;;
-      '{'[slodiphvSLODIPHV]*([0-9])?([rR])*([-.+,/_=])'}'*) status='1' rest="${rest#*\}}" ;;
       '%'*) ret+='%' rest="${rest:1}" ;;
       '_'*) ret+=' ' rest="${rest:1}" ;;
       '-'*) ret+='%20' rest="${rest:1}" ;;
